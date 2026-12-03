@@ -21,7 +21,7 @@ extraResources:
   - from: workers/office
     to: workers/office
     filter:
-      - worker.py
+      - '*.py'
   - from: dist/office-python
     to: office-python
     filter:

@@ -75,7 +75,7 @@ pnpm.cmd build
 pnpm.cmd start
 ```
 
-PowerShell 下使用 `.cmd`，避免系统禁用 `.ps1` 时无法启动 pnpm。依赖脚本在安装时关闭，再明确执行 esbuild 和 Electron 的安装器。项目 `.venv` 中的 `pypandoc_binary` 自带 Pandoc。已有工作区更新到本阶段后，再运行一次上面的 `pip install -r workers\office\requirements.txt`，然后重启桌面应用。
+PowerShell 下使用 `.cmd`，避免系统禁用 `.ps1` 时无法启动 pnpm。依赖脚本在安装时关闭，再明确执行 esbuild 和 Electron 的安装器。项目 `.venv` 中的 Office 转换器已升级为纯 Python 渲染引擎（基于 `python-docx`、`python-pptx`、`openpyxl` 与 `Pillow`，无需 `pypandoc_binary` 或外部 Pandoc，嵌入式打包体积减少约 220 MB）。已有工作区更新到本阶段后，再运行一次上面的 `pip install -r workers\office\requirements.txt`，然后重启桌面应用；打包流程见[第二十二阶段打包与候选验收](docs/development/stage-22-packaging.md)。
 
 Electron 下载较慢时，可仅在当前 PowerShell 会话设置镜像后重试安装器：
 
@@ -266,6 +266,7 @@ docs/                 产品设计、概念图、计划和阶段记录
 - [多输入原子交接、存储减负与打包安全加固](docs/development/stage-20.md)
 - [全面安全加固、性能治理、包体瘦身与发行骨架](docs/development/stage-21-optimization.md)
 - [岛上天气、阵雨氛围与伙伴避雨](docs/development/stage-21-weather.md)
+- [Office 纯 Python 瘦身、打包就绪与 v0.1 候选追踪](docs/development/stage-22-packaging.md)
 - [第 20–22 阶段开发计划](docs/superpowers/plans/2026-11-27-v01-candidate-roadmap.md)
 - [自定义工作伙伴](docs/development/modern-features-backlog.md#自定义工作伙伴)
 - [用户确认的后续现代化功能](docs/development/modern-features-backlog.md)

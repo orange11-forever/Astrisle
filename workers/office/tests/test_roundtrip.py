@@ -235,3 +235,168 @@ def test_worker_no_longer_accepts_binary_mutations(tmp_path):
     for operation in ('create', 'edit', 'inspect', 'verify'):
         assert not WORKER.handle({'operation': operation, 'source': str(source)})['ok']
     assert source.read_bytes() == before
+
+
+def test_capabilities_succeeds_without_pypandoc_dependency(monkeypatch):
+    original_find_spec = WORKER.find_spec
+
+    def without_pypandoc(name, *args, **kwargs):
+        if name.startswith('pypandoc'):
+            return None
+        return original_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(WORKER, 'find_spec', without_pypandoc)
+    assert not hasattr(WORKER, 'bundled_pandoc')
+    result = WORKER.handle({'operation': 'capabilities', 'schemaVersion': 1})
+    assert result == {'ok': True, 'available': True, 'missing': []}
+
+    isolated = subprocess.run(
+        [sys.executable, '-I', str(MODULE)],
+        input=json.dumps({'operation': 'capabilities', 'schemaVersion': 1}).encode('utf-8'),
+        capture_output=True,
+        timeout=10,
+    )
+    assert isolated.returncode == 0
+    assert not isolated.stderr
+    assert json.loads(isolated.stdout) == {'ok': True, 'available': True, 'missing': []}
+
+
+def test_chinese_rich_gfm_renders_cleanly_to_docx_and_pptx(tmp_path):
+    png = picture('PNG', (32, 16))
+    png_uri = f'data:image/png;base64,{base64.b64encode(png).decode("ascii")}'
+    source = tmp_path / 'zh-report.md'
+    source.write_text(
+        '\n'.join([
+            '# 项目季度汇报',
+            '',
+            '## 核心指标',
+            '',
+            '包含 **加粗结论**、*斜体说明*、***重点强调***、`内联代码`、'
+            '[参考链接][DOCS] 以及 [站内锚点](#summary)。',
+            '',
+            '| 指标 | 数值 | 状态 |',
+            '| :--- | ---: | :---: |',
+            '| 完成率 | 98% | 达标 |',
+            '| 响应时间 | 120ms | 优秀 |',
+            '',
+            '## 执行清单',
+            '',
+            '- 核对交付内容',
+            '- 确认版本归档',
+            '',
+            '1. 发布正式包',
+            '2. 通知团队验收',
+            '',
+            '> 备注：所有数据均来自本地验证结果。',
+            '',
+            '```python',
+            'def check(a, b):',
+            '    return a < b and "<tag>" in "a<tag>b"',
+            '```',
+            '',
+            '![流程图][chart]',
+            '',
+            '[docs]: https://example.com/guide',
+            f'[chart]: {png_uri}',
+            '',
+        ]),
+        encoding='utf8',
+    )
+
+    word = tmp_path / 'zh-report.docx'
+    slides = tmp_path / 'zh-report.pptx'
+
+    # Also exercise isolated-mode (-I) execution via subprocess to verify sibling import.
+    isolated = subprocess.run(
+        [sys.executable, '-I', str(MODULE)],
+        input=json.dumps({
+            'operation': 'render_source',
+            'schemaVersion': 1,
+            'source': str(source),
+            'output': str(word),
+        }).encode('utf-8'),
+        capture_output=True,
+        timeout=15,
+    )
+    assert isolated.returncode == 0, isolated.stderr.decode('utf-8', errors='replace')
+    word_receipt = json.loads(isolated.stdout)
+    assert word_receipt['ok'], word_receipt
+    word_checked = inspect(word)
+    assert word_checked['ok'], word_checked
+    assert '项目季度汇报' in word_checked['document']['paragraphs']
+    assert '核心指标' in word_checked['document']['paragraphs']
+    assert word_checked['document']['tables'][0][1] == ['完成率', '98%', '达标']
+
+    document = Document(word)
+    assert any(run.bold for p in document.paragraphs for run in p.runs if run.text == '加粗结论')
+    assert any(run.italic for p in document.paragraphs for run in p.runs if run.text == '斜体说明')
+    assert any(run.bold and run.italic for p in document.paragraphs for run in p.runs if run.text == '重点强调')
+    assert any(
+        hyperlink.url == 'https://example.com/guide'
+        for p in document.paragraphs
+        for hyperlink in p.hyperlinks
+    )
+    with zipfile.ZipFile(word) as archive:
+        media = {archive.read(path) for path in archive.namelist() if path.startswith('word/media/')}
+    assert png in media
+
+    slide_receipt = render(source, slides)
+    assert slide_receipt['ok'], slide_receipt
+    slide_checked = inspect(slides)
+    assert slide_checked['ok'], slide_checked
+    deck = Presentation(slides)
+    titles = [slide.shapes.title.text for slide in deck.slides if slide.shapes.title]
+    assert '项目季度汇报' in titles
+    assert '核心指标' in titles
+    assert '执行清单' in titles
+    with zipfile.ZipFile(slides) as archive:
+        media = {archive.read(path) for path in archive.namelist() if path.startswith('ppt/media/')}
+    assert png in media
+
+
+def test_code_spans_and_math_allow_angle_brackets_while_raw_html_is_rejected(tmp_path):
+    safe = tmp_path / 'safe.md'
+    safe.write_text(
+        '\n'.join([
+            '# Code and Math',
+            '',
+            'Inline `<tag attr="1">` and `<script>alert(1)</script>` are literal code.',
+            'Ordinary comparisons like a < b and x > y remain valid text.',
+            '',
+            '```html',
+            '<div class="demo"><script>alert(1)</script></div>',
+            '```',
+            '',
+            '~~~xml',
+            '<img src="file:///ignored-inside-fence.png" />',
+            '~~~',
+        ]),
+        encoding='utf8',
+    )
+    for suffix in ('docx', 'pptx'):
+        target = tmp_path / f'safe.{suffix}'
+        receipt = render(safe, target)
+        assert receipt['ok'], receipt
+        assert inspect(target)['ok']
+
+    doc = Document(tmp_path / 'safe.docx')
+    joined = '\n'.join(p.text for p in doc.paragraphs)
+    assert '<tag attr="1">' in joined
+    assert 'a < b and x > y' in joined
+    assert '<div class="demo">' in joined
+
+    for raw_html in (
+        'Before <script>alert(1)</script> after',
+        '<div class="box">hello</div>',
+        'Link <a href="https://example.com">click</a>',
+        '<!-- hidden comment -->',
+        'Line<br/>break',
+        'Inline `<code>` then <img src="file:///secret.png" />',
+    ):
+        unsafe = tmp_path / 'unsafe.md'
+        target = tmp_path / 'unsafe.docx'
+        unsafe.write_text(raw_html, encoding='utf8')
+        result = render(unsafe, target)
+        assert not result['ok'], f'Expected rejection for {raw_html!r}, got {result}'
+        assert 'Raw HTML' in result['output']
+        assert not target.exists()

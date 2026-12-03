@@ -5,6 +5,7 @@
  * Layout aligns with `apps/desktop/src/paths.ts`:
  *   - `<resourcesPath>/office-python/python.exe`
  *   - `<resourcesPath>/workers/office/worker.py`
+ *   - `<resourcesPath>/workers/office/markdown_render.py`
  *
  * Usage:
  *   node scripts/stage-office-python.mjs --dry-run
@@ -26,14 +27,25 @@ const ROOT_DIR = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'office-python');
 const REQUIREMENTS_PATH = path.join(ROOT_DIR, 'workers', 'office', 'requirements.txt');
 const WORKER_SCRIPT_PATH = path.join(ROOT_DIR, 'workers', 'office', 'worker.py');
+const MARKDOWN_RENDER_SCRIPT_PATH = path.join(ROOT_DIR, 'workers', 'office', 'markdown_render.py');
 const DEFAULT_PYTHON_VERSION = '3.12.10';
 
-const FORBIDDEN_PROD_PACKAGES = new Set(['pytest', 'pluggy', 'iniconfig']);
-// `workers/office/worker.py` calls `importlib.metadata.distribution('pypandoc_binary')`
-// to locate bundled `pandoc.exe`; retain its `.dist-info` metadata while stripping other bloat.
-const PRESERVED_DIST_INFO_PREFIXES = ['pypandoc_binary-'];
-const PRESERVED_DIST_INFO_FILES = new Set(['METADATA', 'RECORD', 'WHEEL']);
-const PRUNED_TOP_LEVEL_PREFIXES = ['pytest', '_pytest', 'pluggy', 'iniconfig'];
+const REQUIRED_PROD_PACKAGES = ['python_docx', 'openpyxl', 'python_pptx', 'pillow'];
+const FORBIDDEN_PROD_PACKAGES = new Set([
+  'pytest',
+  'pluggy',
+  'iniconfig',
+  'pypandoc',
+  'pypandoc_binary',
+]);
+const PRUNED_TOP_LEVEL_PREFIXES = [
+  'pytest',
+  '_pytest',
+  'pluggy',
+  'iniconfig',
+  'pypandoc',
+  'pypandoc_binary',
+];
 
 function printUsage() {
   console.log(`Usage: node scripts/stage-office-python.mjs [options]
@@ -122,10 +134,10 @@ function validateProductionRequirements(specs) {
   const forbidden = [...FORBIDDEN_PROD_PACKAGES].filter((pkg) => names.has(pkg));
   if (forbidden.length > 0) {
     throw new Error(
-      `Production requirements must not include test packages: ${forbidden.join(', ')}`,
+      `Production requirements must not include test or pandoc packages: ${forbidden.join(', ')}`,
     );
   }
-  for (const required of ['python_docx', 'openpyxl', 'python_pptx', 'pillow', 'pypandoc_binary']) {
+  for (const required of REQUIRED_PROD_PACKAGES) {
     if (!names.has(required)) {
       throw new Error(`Production requirements missing expected package: ${required}`);
     }
@@ -292,25 +304,7 @@ async function pruneStagedRuntime(stageDir) {
             removedEntries += 1;
             continue;
           }
-          if (lower.endsWith('.dist-info')) {
-            const keep = PRESERVED_DIST_INFO_PREFIXES.some((prefix) =>
-              lower.startsWith(prefix.toLowerCase()),
-            );
-            if (!keep) {
-              await rm(full, { recursive: true, force: true });
-              removedEntries += 1;
-              continue;
-            }
-            const metaEntries = await readdir(full, { withFileTypes: true });
-            for (const metaEntry of metaEntries) {
-              if (!PRESERVED_DIST_INFO_FILES.has(metaEntry.name)) {
-                await rm(path.join(full, metaEntry.name), { recursive: true, force: true });
-                removedEntries += 1;
-              }
-            }
-            continue;
-          }
-          if (lower.endsWith('.egg-info')) {
+          if (lower.endsWith('.dist-info') || lower.endsWith('.egg-info')) {
             await rm(full, { recursive: true, force: true });
             removedEntries += 1;
             continue;
@@ -336,6 +330,26 @@ function verifyStagedRuntime(stageDir) {
     throw new Error(`Staged Python executable missing: ${stagedPython}`);
   }
 
+  // Verify pure-Python Office dependencies load cleanly from staged site-packages.
+  const depProbe = spawnSync(
+    stagedPython,
+    [
+      '-c',
+      'import docx, openpyxl, pptx, PIL.Image; print(docx.__version__, openpyxl.__version__, pptx.__version__, PIL.__version__)',
+    ],
+    {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+      windowsHide: true,
+    },
+  );
+  if (depProbe.error || depProbe.status !== 0) {
+    throw new Error(
+      `Office dependency import check failed: ${depProbe.stderr || depProbe.error?.message}`,
+    );
+  }
+
+  // Verify worker.py pure-Python capabilities handshake succeeds.
   const probe = spawnSync(stagedPython, [WORKER_SCRIPT_PATH], {
     cwd: ROOT_DIR,
     input: `${JSON.stringify({ op: 'capabilities' })}\n`,
@@ -351,21 +365,12 @@ function verifyStagedRuntime(stageDir) {
     throw new Error(`Office worker reported missing dependencies: ${JSON.stringify(payload)}`);
   }
 
-  const pilProbe = spawnSync(stagedPython, ['-c', 'import PIL.Image; print(PIL.__version__)'], {
-    cwd: ROOT_DIR,
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  if (pilProbe.error || pilProbe.status !== 0) {
-    throw new Error(`Pillow import check failed: ${pilProbe.stderr || pilProbe.error?.message}`);
-  }
-
-  // Ensure pytest was not staged into production.
-  const pytestProbe = spawnSync(
+  // Ensure test packages and pypandoc_binary were not staged into production.
+  const forbiddenProbe = spawnSync(
     stagedPython,
     [
       '-c',
-      'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("pytest") is None else 1)',
+      'import importlib.util, sys; found = [m for m in ("pytest", "pypandoc", "pypandoc_binary") if importlib.util.find_spec(m) is not None]; print(",".join(found)); sys.exit(1 if found else 0)',
     ],
     {
       cwd: ROOT_DIR,
@@ -373,8 +378,11 @@ function verifyStagedRuntime(stageDir) {
       windowsHide: true,
     },
   );
-  if (pytestProbe.status !== 0) {
-    throw new Error('Staging verification failed: pytest is present in production runtime');
+  if (forbiddenProbe.error || forbiddenProbe.status !== 0) {
+    const found = forbiddenProbe.stdout?.trim() || 'unknown';
+    throw new Error(
+      `Staging verification failed: forbidden packages present in production runtime (${found})`,
+    );
   }
 }
 
@@ -384,7 +392,6 @@ async function writeManifest(stageDir, requirements, pythonVersion) {
     .sort((a, b) => toPosixRelative(stageDir, a).localeCompare(toPosixRelative(stageDir, b)));
 
   let totalBytes = 0;
-  let pandocEntry = null;
   const manifestFiles = [];
 
   for (const filePath of files) {
@@ -394,49 +401,23 @@ async function writeManifest(stageDir, requirements, pythonVersion) {
     const record = { path: relativePath, bytes: info.size, sha256 };
     manifestFiles.push(record);
     totalBytes += info.size;
-    if (
-      relativePath.toLowerCase().endsWith('/pandoc.exe') ||
-      relativePath.toLowerCase() === 'pandoc.exe'
-    ) {
-      pandocEntry = record;
-    }
   }
 
   const manifest = {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     pythonVersion,
+    renderer: 'pure-python',
     requirementsFile: toPosixRelative(ROOT_DIR, REQUIREMENTS_PATH),
     requirements,
     totalFiles: manifestFiles.length,
     totalBytes,
-    pandoc: pandocEntry,
     files: manifestFiles,
   };
 
   const manifestPath = path.join(stageDir, 'manifest.json');
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   return { manifest, manifestPath };
-}
-
-async function inspectReferencePandoc(outDir) {
-  const candidates = [
-    {
-      label: 'staged dist/office-python',
-      file: path.join(outDir, 'Lib', 'site-packages', 'pypandoc', 'files', 'pandoc.exe'),
-    },
-    {
-      label: 'dev .venv reference',
-      file: path.join(ROOT_DIR, '.venv', 'Lib', 'site-packages', 'pypandoc', 'files', 'pandoc.exe'),
-    },
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate.file)) {
-      const info = await stat(candidate.file);
-      return { ...candidate, bytes: info.size };
-    }
-  }
-  return null;
 }
 
 async function runDryRun(options, requirements) {
@@ -457,33 +438,26 @@ async function runDryRun(options, requirements) {
     ? `offline wheelhouse: ${options.wheelDir}`
     : 'PyPI binary wheels (--only-binary=:all: win_amd64 cp312)';
 
-  const pandocRef = await inspectReferencePandoc(options.outDir);
-
   console.log('[stage-office-python] Dry-run / preflight check passed (no network, no writes).');
   console.log(`  Output directory   : ${toPosixRelative(ROOT_DIR, options.outDir)}`);
   console.log(
-    '  Packaged layout    : resources/office-python/python.exe + resources/workers/office/worker.py',
+    '  Packaged layout    : resources/office-python/python.exe + resources/workers/office/*.py',
   );
   console.log(`  Embeddable Python  : ${zipSource}`);
   console.log(`  Requirements file  : ${toPosixRelative(ROOT_DIR, REQUIREMENTS_PATH)}`);
   console.log(`  Production deps    : ${requirements.join(', ')}`);
+  console.log('  Renderer mode      : pure-Python (docx/pptx/openpyxl/Pillow; no pandoc.exe)');
   console.log(`  Wheel install mode : ${wheelSource}`);
   console.log('  ._pth patch        : enable `import site` and ensure `Lib\\site-packages`');
   console.log(
-    '  Prune rules        : strip pytest/test deps, __pycache__, *.pyc/*.pyo, and *.dist-info bloat (preserve pypandoc_binary-*.dist-info/METADATA+RECORD+WHEEL)',
+    '  Prune rules        : strip pytest/pypandoc, __pycache__, *.pyc/*.pyo, *.dist-info, *.egg-info',
   );
   console.log(
     `  Manifest output    : ${toPosixRelative(ROOT_DIR, path.join(options.outDir, 'manifest.json'))}`,
   );
-  if (pandocRef) {
-    console.log(
-      `  Pandoc footprint   : ${formatBytes(pandocRef.bytes)} (${pandocRef.label}; primary size contributor in office-python)`,
-    );
-  } else {
-    console.log(
-      '  Pandoc footprint   : not found locally yet (pypandoc_binary bundles ~221 MiB pandoc.exe on Windows x64)',
-    );
-  }
+  console.log(
+    '  Expected footprint : ~28-35 MiB staged runtime (~220 MiB smaller without pypandoc_binary)',
+  );
 }
 
 async function main() {
@@ -498,6 +472,9 @@ async function main() {
   }
   if (!existsSync(WORKER_SCRIPT_PATH)) {
     throw new Error(`Missing Office worker script: ${WORKER_SCRIPT_PATH}`);
+  }
+  if (!existsSync(MARKDOWN_RENDER_SCRIPT_PATH)) {
+    throw new Error(`Missing pure-Python Office renderer module: ${MARKDOWN_RENDER_SCRIPT_PATH}`);
   }
 
   const requirements = parseRequirements(await readFile(REQUIREMENTS_PATH, 'utf8'));
@@ -548,7 +525,7 @@ async function main() {
     console.log(`[stage-office-python] Pruned ${removed} cache/test/metadata entries`);
 
     console.log(
-      '[stage-office-python] Verifying staged python.exe with workers/office/worker.py ...',
+      '[stage-office-python] Verifying staged python.exe with pure-Python Office worker ...',
     );
     verifyStagedRuntime(tempDir);
 
@@ -560,14 +537,6 @@ async function main() {
 
     console.log(`[stage-office-python] Staged ${manifest.totalFiles} files into ${options.outDir}`);
     console.log(`[stage-office-python] Total staged size : ${formatBytes(manifest.totalBytes)}`);
-    if (manifest.pandoc) {
-      const share = ((manifest.pandoc.bytes / manifest.totalBytes) * 100).toFixed(1);
-      console.log(
-        `[stage-office-python] pandoc.exe size   : ${formatBytes(manifest.pandoc.bytes)} (${share}% of office-python, sha256=${manifest.pandoc.sha256.slice(0, 12)}...)`,
-      );
-    } else {
-      console.log('[stage-office-python] Warning: pandoc.exe was not found in staged files.');
-    }
     console.log(
       `[stage-office-python] Manifest written  : ${path.join(options.outDir, 'manifest.json')}`,
     );
