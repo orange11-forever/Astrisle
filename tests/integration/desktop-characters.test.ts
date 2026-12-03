@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CharacterStore, validateCharacterModel } from '../../apps/desktop/src/characters';
 import { agentsFromCharacters } from '../../packages/domain/src/index';
 import { characterBytes, characterDocument, makeGlb } from '../fixtures/character-model';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -12,7 +12,7 @@ afterEach(async () => {
     await rm(directory, { recursive: true, force: true });
 });
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), 'astrisle-characters-'));
+  const directory = await createCanonicalTempDir('astrisle-characters-');
   directories.push(directory);
   const source = join(directory, 'my-avatar.glb');
   const bytes = makeGlb();

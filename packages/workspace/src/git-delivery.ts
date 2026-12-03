@@ -165,9 +165,12 @@ class BaseTree {
 function baselineMatches(bytes: Buffer, expected: string) {
   if (hash(bytes) === expected) return true;
   if (bytes.includes(0) || !bytes.includes(10)) return false;
-  // A Windows text checkout can have CRLF where the committed blob has LF.
-  const checkout = bytes.toString('latin1').replace(/(?<!\r)\n/g, '\r\n');
-  return hash(Buffer.from(checkout, 'latin1')) === expected;
+  // A Windows text checkout can differ from the committed blob in either CRLF <-> LF direction.
+  const text = bytes.toString('latin1');
+  const crlf = text.replace(/(?<!\r)\n/g, '\r\n');
+  if (crlf !== text && hash(Buffer.from(crlf, 'latin1')) === expected) return true;
+  const lf = text.replace(/\r\n/g, '\n');
+  return lf !== text && hash(Buffer.from(lf, 'latin1')) === expected;
 }
 
 export class GitDeliveryService {

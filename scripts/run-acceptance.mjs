@@ -3,8 +3,8 @@ import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-const output = resolve('.superpowers/acceptance-build/cli.cjs');
-await mkdir(resolve('.superpowers/acceptance-build'), { recursive: true });
+const output = resolve('dist/acceptance/cli.cjs');
+await mkdir(resolve('dist/acceptance'), { recursive: true });
 await build({
   entryPoints: ['tests/acceptance/cli.ts'],
   outfile: output,

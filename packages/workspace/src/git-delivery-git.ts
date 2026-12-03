@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertPlainPath, contained, validatePath } from '../../executor/src/path-guard';
+import { runWindowsProcess } from '../../executor/src/windows-process';
 
 export const objectId = /^[a-f0-9]{40}$/;
 export const maxGitFile = 32 * 1024 * 1024;
@@ -17,7 +19,38 @@ type GitOptions = {
   truncate?: boolean;
   transport?: GitRemote['transport'];
   date?: string;
+  supervised?: boolean;
 };
+
+let cachedGitExecutable: string | null | undefined;
+function resolveGitExecutable(): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  if (cachedGitExecutable !== undefined) return cachedGitExecutable ?? undefined;
+  const pathEnv = process.env.PATH ?? process.env.Path ?? '';
+  for (const rawDir of pathEnv.split(delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
+    if (!dir) continue;
+    const candidate = join(dir, 'git.exe');
+    if (existsSync(candidate)) {
+      cachedGitExecutable = candidate;
+      return candidate;
+    }
+  }
+  cachedGitExecutable = null;
+  return undefined;
+}
+
+function killWindowsProcessTree(pid: number | undefined): void {
+  if (process.platform !== 'win32' || !pid) return;
+  try {
+    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    }).unref();
+  } catch {
+    /* best-effort tree kill when supervisor is unavailable */
+  }
+}
 
 export class GitDeliveryError extends Error {}
 
@@ -90,6 +123,19 @@ export class DeliveryGit {
       );
 
     // Diagnostics can contain URLs and credential-helper output. Return bounded stdout only.
+    if (options.supervised && process.platform === 'win32') {
+      const supervisorPath = resolvePath('dist/helpers/process-supervisor.exe');
+      const gitExe = resolveGitExecutable();
+      if (gitExe && existsSync(supervisorPath)) {
+        return this.runSupervisedWindows(
+          gitExe,
+          [...command, ...args],
+          env,
+          supervisorPath,
+          options,
+        );
+      }
+    }
     return new Promise<{ bytes: Buffer; truncated: boolean }>((resolve, reject) => {
       const child = spawn('git', [...command, ...args], {
         cwd: this.directory,
@@ -102,6 +148,7 @@ export class DeliveryGit {
       let size = 0;
       let truncated = false;
       const timer = setTimeout(() => {
+        killWindowsProcessTree(child.pid);
         child.kill();
         reject(new Error('Git 操作超时。'));
       }, 45_000);
@@ -131,6 +178,43 @@ export class DeliveryGit {
         }
       });
     });
+  }
+
+  private async runSupervisedWindows(
+    gitExe: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    supervisorPath: string,
+    options: GitOptions,
+  ): Promise<{ bytes: Buffer; truncated: boolean }> {
+    const controller = new AbortController();
+    let result;
+    try {
+      result = await runWindowsProcess(
+        gitExe,
+        args,
+        {
+          cwd: this.directory,
+          signal: controller.signal,
+          timeoutMs: 45_000,
+          outputLimit: 2 * 1024 * 1024,
+          supervisorPath,
+        },
+        env,
+      );
+    } catch {
+      throw new Error('无法启动 Git。请检查 Git for Windows 是否已安装并在 PATH 中。');
+    }
+    if (result.reason === 'timeout') {
+      throw new Error('Git 操作超时。');
+    }
+    if (
+      result.stopStatus === 'outcome_unknown' ||
+      (result.exitCode !== 0 && !(result.exitCode === 1 && options.acceptMissing))
+    ) {
+      throw new Error('Git 操作失败。请检查远端状态、网络和 Git 凭据。');
+    }
+    return { bytes: Buffer.alloc(0), truncated: false };
   }
 
   async bytes(args: string[], options?: GitOptions): Promise<Buffer> {
@@ -252,7 +336,7 @@ export class DeliveryGit {
         remote.url,
         'refs/heads/' + baseBranch + ':refs/astrisle/delivery-base',
       ],
-      { transport: remote.transport },
+      { transport: remote.transport, supervised: true },
     );
     if ((await this.text(['rev-parse', 'refs/astrisle/delivery-base^{commit}'])) !== baseCommit)
       throw new GitDeliveryError('远端默认分支已更新，请重新准备交付。');
@@ -314,7 +398,7 @@ export class DeliveryGit {
         remote.url,
         commit + ':' + ref,
       ],
-      { transport: remote.transport },
+      { transport: remote.transport, supervised: true },
     );
   }
 }

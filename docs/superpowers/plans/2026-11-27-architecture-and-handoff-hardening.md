@@ -1,7 +1,7 @@
 # Astrisle 协作交接、存储扩展、打包安全与前端减负实施计划
 
-日期：2026-11-27 ｜ 基线：`main@084571f` ｜ 工作分支：`feat/stage20-handoff-and-hardening`  
-关联文档：[第 20–22 阶段建议路线图](2026-11-27-v01-candidate-roadmap.md) · [DeepSeek Flash 实测记录](../../validation/2026-11-24-deepseek-flash.md) · [仓库协作指南](../../../AGENTS.md)
+日期：2026-11-27（2026-11-28 已由 [PR #15](https://github.com/orange11-forever/Astrisle/pull/15) 合并至 `main@f1947b2`） ｜ 初始基线：`main@084571f` ｜ 工作分支：`feat/stage20-handoff-and-hardening`  
+关联文档：[第二十阶段记录](../../development/stage-20.md) · [第 20–22 阶段开发计划](2026-11-27-v01-candidate-roadmap.md) · [DeepSeek Flash 实测记录](../../validation/2026-11-24-deepseek-flash.md) · [仓库协作指南](../../../AGENTS.md)
 
 ---
 

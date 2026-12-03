@@ -24,6 +24,8 @@ const api: HostAPI = {
   submit: (input) => invoke('submit', input),
   snapshot: (id) => invoke('snapshot', id),
   askPartner: (input) => invoke('askPartner', input),
+  getPartnerDialogue: (commissionId, partnerId) =>
+    invoke('getPartnerDialogue', commissionId, partnerId),
   control: (id, action) => invoke('control', id, action),
   updateBudget: (id, budget, revision) => invoke('updateBudget', id, budget, revision),
   answer: (id, answer, approve) => invoke('answer', id, answer, approve),

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -17,6 +17,7 @@ import { packageCharacterFile } from './character-import';
 import { MAX_CHARACTER_STORED_BYTES } from '../../../packages/contracts/src/character-asset';
 
 const MAX_MODEL_BYTES = 100 * 1024 * 1024;
+const PENDING_IMPORT_TTL_MS = 10 * 60_000;
 const builtinIdSchema = z.enum(['mori', 'luma', 'user']);
 const idSchema = z.union([
   builtinIdSchema,
@@ -378,6 +379,7 @@ export class CharacterStore {
       format: CharacterModel['format'];
       filename: string;
       expires: number;
+      timer: ReturnType<typeof setTimeout>;
       inspection: CharacterImportInspection;
     }
   >();
@@ -453,6 +455,7 @@ export class CharacterStore {
         delete profile.rotationY;
       }
       await this.persist(profiles);
+      if (patch.resetModel) await this.pruneUnreferencedAssets(profiles);
       return profile;
     });
   }
@@ -480,6 +483,39 @@ export class CharacterStore {
     const metadata = validateCharacterModel(bytes, sourcePath);
     return this.saveModel(id, bytes, basename(sourcePath), metadata);
   }
+  private deletePending(token: string): void {
+    const entry = this.pending.get(token);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.pending.delete(token);
+  }
+  private evictExpiredPending(now = Date.now()): void {
+    for (const [token, entry] of this.pending) {
+      if (entry.expires <= now) this.deletePending(token);
+    }
+  }
+  private async pruneUnreferencedAssets(profiles: readonly CharacterProfile[]): Promise<void> {
+    const directory = join(this.dataRoot, 'character-assets');
+    let files: string[];
+    try {
+      files = await readdir(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      return;
+    }
+    const referenced = new Set(
+      profiles
+        .filter((profile): profile is CharacterProfile & { model: CharacterModel } =>
+          Boolean(profile.model),
+        )
+        .map(({ model }) => `${model.assetId}.${model.format}`),
+    );
+    await Promise.all(
+      files
+        .filter((file) => !file.startsWith('.') && !referenced.has(file))
+        .map((file) => rm(join(directory, file), { force: true }).catch(() => {})),
+    );
+  }
   async prepareImport(rawId: unknown, sourcePath: string) {
     const id = await this.registeredId(rawId);
     const packaged = await packageCharacterFile(sourcePath);
@@ -489,14 +525,26 @@ export class CharacterStore {
     const inspection = this.inspectionSchema.parse(
       await this.inspect(new Uint8Array(packaged.bytes)),
     );
+    const now = Date.now();
     for (const [token, entry] of this.pending)
-      if (entry.id === id || entry.expires < Date.now()) this.pending.delete(token);
+      if (entry.id === id || entry.expires <= now) this.deletePending(token);
     const importId = randomUUID();
-    this.pending.set(importId, { ...packaged, id, inspection, expires: Date.now() + 10 * 60_000 });
+    const timer = setTimeout(() => {
+      this.pending.delete(importId);
+    }, PENDING_IMPORT_TTL_MS);
+    timer.unref?.();
+    this.pending.set(importId, {
+      ...packaged,
+      id,
+      inspection,
+      expires: now + PENDING_IMPORT_TTL_MS,
+      timer,
+    });
     return { importId, bytes: new Uint8Array(packaged.bytes) };
   }
   async cancelImport(rawToken: unknown): Promise<void> {
-    this.pending.delete(z.string().uuid().parse(rawToken));
+    this.evictExpiredPending();
+    this.deletePending(z.string().uuid().parse(rawToken));
   }
   async completeImport(
     rawId: unknown,
@@ -506,10 +554,13 @@ export class CharacterStore {
     const id = idSchema.parse(rawId);
     const token = z.string().uuid().parse(rawToken);
     this.inspectionSchema.parse(rawInspection);
+    this.evictExpiredPending();
     const staged = this.pending.get(token);
-    if (!staged || staged.id !== id || staged.expires < Date.now())
+    if (!staged || staged.id !== id || staged.expires <= Date.now()) {
+      if (staged && staged.expires <= Date.now()) this.deletePending(token);
       throw new Error('模型导入已取消或过期，请重新选择文件');
-    this.pending.delete(token);
+    }
+    this.deletePending(token);
     return this.saveModel(id, staged.bytes, staged.filename, {
       format: staged.format,
       byteLength: staged.bytes.length,
@@ -546,6 +597,7 @@ export class CharacterStore {
       profile.modelRevision = (profile.modelRevision || 0) + 1;
       profile.rotationY = 0;
       await this.persist(profiles);
+      await this.pruneUnreferencedAssets(profiles);
       return profile;
     });
   }

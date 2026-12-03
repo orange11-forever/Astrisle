@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { build } from 'esbuild';
 import { createServer } from 'vite';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -19,4 +18,6 @@ child.on('exit', async (code) => {
   await server.close();
   process.exit(code ?? 0);
 });
-process.on('SIGINT', () => child.kill());
+const stop = () => child.kill();
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

@@ -1,5 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Artifact, ProjectSnapshot } from '../../packages/contracts/src/index';
@@ -8,6 +7,7 @@ import { blobPath, publishArtifact } from '../../packages/artifacts/src/index';
 import { createExecutor } from '../../packages/executor/src/index';
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import { createRuntime } from '../../packages/runtime/src/index';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const createdAt = '2026-11-19T00:00:00.000Z';
 const commissionId = 'commission';
@@ -76,7 +76,7 @@ function record(versionId: string, taskId: string, relativePath: string): Artifa
 }
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'astrisle-version-review-'));
+  const root = await createCanonicalTempDir('astrisle-version-review-');
   fixtures.push(root);
   const dataRoot = join(root, 'runtime');
   const workPath = join(root, 'mutable');

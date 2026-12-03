@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CredentialStore } from '../../apps/desktop/src/credentials';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -10,7 +10,7 @@ afterEach(async () => {
 });
 describe('OS-backed credential persistence', () => {
   it('stores encrypted keys and preserves keys only for the same endpoint', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astrisle-vault-'));
+    const dir = await createCanonicalTempDir('astrisle-vault-');
     dirs.push(dir);
     const store = new CredentialStore(join(dir, 'provider.json'), {
       available: () => true,
@@ -40,7 +40,7 @@ describe('OS-backed credential persistence', () => {
     ).toBe(false);
   });
   it('refuses saving a secret without system encryption', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astrisle-vault-'));
+    const dir = await createCanonicalTempDir('astrisle-vault-');
     dirs.push(dir);
     const store = new CredentialStore(join(dir, 'provider.json'), {
       available: () => false,

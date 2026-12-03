@@ -6,6 +6,8 @@
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
@@ -17,6 +19,7 @@
   "include": [
     "apps",
     "packages",
+    "scripts",
     "tests",
     "vite.config.ts",
     "vitest.config.ts",

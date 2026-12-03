@@ -1,0 +1,47 @@
+appId: com.astrisle.studio
+productName: Astrisle
+asar: true
+npmRebuild: false
+directories:
+  output: release
+files:
+  - dist/desktop/**/*
+  - dist/client/**/*
+  - package.json
+  - '!**/*.map'
+  - '!dist/exports/**'
+  - '!dist/acceptance/**'
+  - '!node_modules/**'
+extraResources:
+  - from: dist/helpers
+    to: helpers
+    filter:
+      - process-supervisor.exe
+      - safe-apply.exe
+  - from: workers/office
+    to: workers/office
+    filter:
+      - worker.py
+  - from: dist/office-python
+    to: office-python
+    filter:
+      - '**/*'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+      - '!**/*.pyo'
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: dir
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Astrisle

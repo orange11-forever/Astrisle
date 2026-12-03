@@ -1,7 +1,6 @@
 import { open, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js';
-import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import {
   characterResourcePath,
   MAX_CHARACTER_SOURCE_BYTES,
@@ -10,6 +9,7 @@ import {
 import type { CharacterAssetBundle } from '../../../packages/contracts/src/character-asset';
 import type { CharacterModel } from '@astrisle/contracts';
 import { preflightFbx } from './fbx-preflight';
+import { parseMtlTextures, SUPPORTED_MTL_TEXTURE_CHANNELS } from './mtl-parser';
 
 export async function readCharacterFile(path: string): Promise<Buffer> {
   const handle = await open(path, 'r');
@@ -120,19 +120,11 @@ export async function packageCharacterFile(
     for (const match of text.matchAll(/^\s*mtllib\s+(.+)$/gm)) {
       const name = characterResourcePath(match[1].trim());
       const mtl = (await resource(name))!.toString('utf8');
-      const materials = new MTLLoader().parse(mtl, '');
-      for (const material of Object.values(materials.materialsInfo))
-        for (const [key, value] of Object.entries(material))
-          if (/^(?:map_|bump|disp|norm)/i.test(key)) {
-            if (
-              !['map_kd', 'map_ks', 'map_ke', 'norm', 'map_bump', 'bump', 'disp', 'map_d'].includes(
-                key.toLowerCase(),
-              )
-            )
-              throw new Error(`OBJ 材质暂不支持贴图通道 ${key}；请导出 GLB 以保留 PBR 材质`);
-            const texture = materials.getTextureParams(String(value), {}).url;
-            await resource(`${dirname(name) === '.' ? '' : dirname(name) + '/'}${texture}`);
-          }
+      for (const ref of parseMtlTextures(mtl)) {
+        if (!SUPPORTED_MTL_TEXTURE_CHANNELS.has(ref.channel))
+          throw new Error(`OBJ 材质暂不支持贴图通道 ${ref.channel}；请导出 GLB 以保留 PBR 材质`);
+        await resource(`${dirname(name) === '.' ? '' : dirname(name) + '/'}${ref.path}`);
+      }
     }
   }
   if (format === 'fbx') {

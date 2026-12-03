@@ -71,6 +71,11 @@ export interface TaskInput {
   artifactId?: string;
   versionId?: string;
 }
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens?: number;
+}
 export interface Task {
   id: string;
   commissionId: string;
@@ -84,6 +89,8 @@ export interface Task {
     ArtifactReworkInput,
     'artifactId' | 'versionId' | 'instruction' | 'requestId'
   > & { renderedVersionIds?: string[] };
+  /** True once this task or an upstream dependency activated an externally discovered skill. */
+  externalSkillTainted?: boolean;
   status: TaskStatus;
   dependencies: string[];
   criterionIds: string[];
@@ -163,6 +170,8 @@ export interface Commission {
   stepsUsed: number;
   /** Cumulative active wall time; absent on snapshots created before budget accounting. */
   activeMilliseconds?: number;
+  /** Cumulative model token usage across planning and task execution turns. */
+  tokenUsage?: TokenUsage;
   /** Budget edits do not change the requirements revision. */
   budgetRevision?: number;
   createdAt: string;
@@ -309,6 +318,11 @@ export interface PartnerDialogueReference {
 export interface PartnerDialogueReply {
   answer: string;
   references: PartnerDialogueReference[];
+}
+export interface PartnerDialogueRecord extends PartnerDialogueReply {
+  id: string;
+  question: string;
+  createdAt: string;
 }
 export interface ArtifactReworkInput {
   commissionId: string;
@@ -461,6 +475,7 @@ export interface HostAPI {
   submit(input: SubmitInput): Promise<CommandResult>;
   snapshot(commissionId: string): Promise<ProjectSnapshot>;
   askPartner?(input: PartnerDialogueInput): Promise<PartnerDialogueReply>;
+  getPartnerDialogue?(commissionId: string, partnerId: string): Promise<PartnerDialogueRecord[]>;
   control(commissionId: string, action: 'pause' | 'resume' | 'cancel'): Promise<CommandResult>;
   updateBudget(
     commissionId: string,

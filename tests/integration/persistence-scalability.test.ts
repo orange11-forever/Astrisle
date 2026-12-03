@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import type {
   CommissionStatus,
+  PartnerDialogueRecord,
   ProjectEvent,
   ProjectSnapshot,
   Workspace,
@@ -232,7 +233,7 @@ describe('persistence scalability and summary index', () => {
       .prepare('SELECT version FROM migrations ORDER BY version')
       .all()
       .map((row) => row.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
     const rows = inspectDb.prepare('SELECT id, summary_data FROM projects ORDER BY rowid').all();
     expect(rows).toHaveLength(3);
@@ -352,5 +353,230 @@ describe('persistence scalability and summary index', () => {
       .all()
       .map((row) => row.seq);
     expect(resumedAttempts).toEqual([52]);
+  });
+
+  it('runs Migration v8 cleanly: active_ms backfill, apply_operations.summary_data, calls_by_state, partner_dialogues, and synchronous=NORMAL', async () => {
+    const dataRoot = await createDataRoot();
+    const ws = makeWorkspace('ws-v8', 'Island V8');
+    const snapWithTime = makeSnapshot(ws, 'comm-with-time', 'accepted');
+    snapWithTime.commission.activeMilliseconds = 9876;
+    const snapNoTime = makeSnapshot(ws, 'comm-no-time', 'active');
+    delete snapNoTime.commission.activeMilliseconds;
+
+    const validOpId = '11111111-1111-4111-8111-111111111111';
+    const corruptOpId = '22222222-2222-4222-8222-222222222222';
+    const legacyPlan = {
+      version: 1,
+      operationId: validOpId,
+      workspace: ws,
+      commissionId: snapWithTime.commission.id,
+      revision: 1,
+      acceptedVersions: [],
+      createdAt: '2026-11-27T08:00:00.000Z',
+      updatedAt: '2026-11-27T08:01:00.000Z',
+      expiresAt: '2026-11-27T08:05:00.000Z',
+      baseline: { schemaVersion: 1, files: {}, excluded: [], createdAt: '', workspaceId: ws.id },
+      candidate: { schemaVersion: 1, files: {}, excluded: [], createdAt: '', workspaceId: ws.id },
+      changes: [],
+      directory: join(dataRoot, 'apply-operations', validOpId),
+      files: [],
+      status: 'applied',
+      message: 'Applied cleanly',
+      native: {
+        ok: true,
+        status: 'applied',
+        message: 'Applied cleanly',
+        files: [],
+        conflicts: [],
+        canRollback: true,
+      },
+    };
+
+    const { db: legacyDb, close: closeLegacy } = openDb(join(dataRoot, 'astrisle.sqlite'));
+    legacyDb.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE migrations(version INTEGER PRIMARY KEY);
+      INSERT INTO migrations VALUES(1), (2), (3), (4), (7);
+      CREATE TABLE workspaces(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE projects(
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        writable INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        summary_data TEXT
+      );
+      CREATE UNIQUE INDEX one_writable_project ON projects(workspace_id) WHERE writable=1;
+      CREATE TABLE receipts(request_id TEXT PRIMARY KEY, payload TEXT NOT NULL, result TEXT NOT NULL);
+      CREATE TABLE outbox(
+        event_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        sequence INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        UNIQUE(project_id, sequence)
+      );
+      CREATE TABLE calls(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        task_id TEXT,
+        state TEXT NOT NULL,
+        data TEXT NOT NULL,
+        request_data TEXT,
+        runtime_epoch INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX calls_by_task ON calls(project_id, task_id);
+      CREATE TABLE task_paths(task_id TEXT PRIMARY KEY, path TEXT NOT NULL);
+      CREATE TABLE apply_operations(
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        commission_id TEXT NOT NULL REFERENCES projects(id),
+        state TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE INDEX applies_by_workspace ON apply_operations(workspace_id);
+      CREATE TABLE runtime_generation(id INTEGER PRIMARY KEY CHECK(id=1), epoch INTEGER NOT NULL);
+      INSERT INTO runtime_generation VALUES(1, 0);
+    `);
+    legacyDb.prepare('INSERT INTO workspaces VALUES(?,?)').run(ws.id, JSON.stringify(ws));
+    legacyDb
+      .prepare('INSERT INTO projects VALUES(?,?,?,?,?)')
+      .run(
+        snapWithTime.commission.id,
+        ws.id,
+        0,
+        JSON.stringify(snapWithTime),
+        JSON.stringify(snapWithTime.commission),
+      );
+    legacyDb
+      .prepare('INSERT INTO projects VALUES(?,?,?,?,?)')
+      .run(
+        snapNoTime.commission.id,
+        ws.id,
+        1,
+        JSON.stringify(snapNoTime),
+        JSON.stringify(snapNoTime.commission),
+      );
+    legacyDb
+      .prepare('INSERT INTO apply_operations VALUES(?,?,?,?,?)')
+      .run(validOpId, ws.id, snapWithTime.commission.id, 'applied', JSON.stringify(legacyPlan));
+    legacyDb
+      .prepare('INSERT INTO apply_operations VALUES(?,?,?,?,?)')
+      .run(corruptOpId, ws.id, snapWithTime.commission.id, 'unknown', '{corrupt json');
+    closeLegacy();
+
+    const { store, close: closeStore } = openStore(dataRoot);
+
+    // Check backfilled active_ms and undefined preservation
+    expect(store.findProject('comm-with-time')?.commission.activeMilliseconds).toBe(9876);
+    expect(store.findProject('comm-no-time')?.commission.activeMilliseconds).toBeUndefined();
+
+    // Update active_ms via lightweight single-column update without touching JSON blobs
+    store.updateActiveMs('comm-with-time', 25000);
+    store.updateActiveMs('comm-no-time', 4200);
+    expect(store.findProject('comm-with-time')?.commission.activeMilliseconds).toBe(25000);
+    expect(store.findProject('comm-no-time')?.commission.activeMilliseconds).toBe(4200);
+    expect(store.projects().map((p) => p.commission.activeMilliseconds)).toEqual([25000, 4200]);
+    expect(store.commissions().map((c) => c.activeMilliseconds)).toEqual([25000, 4200]);
+
+    // Check backfilled apply_operations.summary_data
+    const summaries = store.applyOperationSummaries(ws.id);
+    expect(summaries).toHaveLength(2);
+    const validSummary = summaries.find((s) => s.id === validOpId)!;
+    const corruptSummary = summaries.find((s) => s.id === corruptOpId)!;
+    expect(validSummary.hasSummary).toBe(true);
+    expect(validSummary.summary).toMatchObject({
+      operationId: validOpId,
+      workspaceId: ws.id,
+      commissionId: snapWithTime.commission.id,
+      status: 'applied',
+      canRollback: true,
+    });
+    expect(corruptSummary.hasSummary).toBe(false);
+    expect(corruptSummary.data).toBeNull();
+    closeStore();
+
+    // Inspect schema directly in SQLite
+    const { db: inspectDb } = openDb(join(dataRoot, 'astrisle.sqlite'));
+    const rawData = inspectDb
+      .prepare('SELECT data, active_ms FROM projects WHERE id=?')
+      .get('comm-with-time')!;
+    expect(rawData.active_ms).toBe(25000);
+    // Confirm updateActiveMs did NOT rewrite projects.data JSON
+    expect(
+      (JSON.parse(rawData.data as string) as ProjectSnapshot).commission.activeMilliseconds,
+    ).toBe(9876);
+
+    const callIndexes = inspectDb
+      .prepare('PRAGMA index_list(calls)')
+      .all()
+      .map((idx) => idx.name);
+    expect(callIndexes).toContain('calls_by_state');
+
+    const tables = inspectDb
+      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+      .all()
+      .map((t) => t.name);
+    expect(tables).toContain('partner_dialogues');
+  });
+
+  it('supports re-entrant nested transactions via SAVEPOINT with partial rollback isolation', async () => {
+    const dataRoot = await createDataRoot();
+    const { store } = openStore(dataRoot);
+    const wsOuter = makeWorkspace('ws-outer', 'Outer Island');
+    const wsInnerFail = makeWorkspace('ws-inner-fail', 'Rolled Back Island');
+    const wsInnerOk = makeWorkspace('ws-inner-ok', 'Committed Inner Island');
+
+    store.transaction(() => {
+      store.addWorkspace(wsOuter);
+      expect(() =>
+        store.transaction(() => {
+          store.addWorkspace(wsInnerFail);
+          expect(store.workspaceExists(wsInnerFail.id)).toBe(true);
+          throw new Error('inner failure');
+        }),
+      ).toThrow('inner failure');
+      // Inner failure must have rolled back wsInnerFail while keeping wsOuter intact
+      expect(store.workspaceExists(wsOuter.id)).toBe(true);
+      expect(store.workspaceExists(wsInnerFail.id)).toBe(false);
+      // Nested successful transaction inside the same outer transaction commits cleanly
+      store.transaction(() => {
+        store.addWorkspace(wsInnerOk);
+      });
+    });
+
+    expect(store.workspaces().map((w) => w.id)).toEqual(['ws-outer', 'ws-inner-ok']);
+  });
+
+  it('persists partner dialogues isolated by commission and partner, bounded to 50 turns', async () => {
+    const dataRoot = await createDataRoot();
+    const { store, close: closeFirst } = openStore(dataRoot);
+    const ws = makeWorkspace('ws-dlg', 'Dialogue Island');
+    store.addWorkspace(ws);
+    const snap = makeSnapshot(ws, 'comm-dlg', 'active');
+    store.save(snap);
+
+    expect(store.getPartnerDialogue('comm-dlg', 'mori')).toEqual([]);
+
+    const makeTurn = (i: number): PartnerDialogueRecord => ({
+      id: `turn-${i}`,
+      question: `Question ${i}`,
+      answer: `Answer ${i}`,
+      references: [{ kind: 'commission', id: 'comm-dlg', label: `Ref ${i}` }],
+      createdAt: new Date(Date.UTC(2026, 10, 27, 10, 0, i)).toISOString(),
+    });
+
+    const sixtyFiveTurns = Array.from({ length: 65 }, (_, i) => makeTurn(i + 1));
+    store.savePartnerDialogue('comm-dlg', 'mori', sixtyFiveTurns);
+    store.savePartnerDialogue('comm-dlg', 'luma', [makeTurn(100)]);
+    closeFirst();
+
+    const { store: reopened } = openStore(dataRoot);
+    const moriTurns = reopened.getPartnerDialogue('comm-dlg', 'mori');
+    const lumaTurns = reopened.getPartnerDialogue('comm-dlg', 'luma');
+    expect(moriTurns).toHaveLength(50);
+    expect(moriTurns[0]!.id).toBe('turn-16');
+    expect(moriTurns[49]!.id).toBe('turn-65');
+    expect(lumaTurns).toHaveLength(1);
+    expect(lumaTurns[0]!.id).toBe('turn-100');
   });
 });

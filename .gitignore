@@ -8,7 +8,7 @@ __pycache__/
 .astrisle-dev/
 .astrisle-acceptance/
 .superpowers/
-.impeccable/review/
+.impeccable/
 test-results/
 playwright-report/
 *.tsbuildinfo

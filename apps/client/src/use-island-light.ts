@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { islandLightAt, type IslandLightMode } from './island-daylight';
 
 export function useIslandLight(mode: IslandLightMode, active: boolean) {
@@ -10,5 +10,6 @@ export function useIslandLight(mode: IslandLightMode, active: boolean) {
     const timer = window.setInterval(update, 60_000);
     return () => window.clearInterval(timer);
   }, [mode, active]);
-  return mode === 'auto' ? automatic : islandLightAt(mode, new Date());
+  const manual = useMemo(() => (mode === 'auto' ? null : islandLightAt(mode, new Date())), [mode]);
+  return manual ?? automatic;
 }

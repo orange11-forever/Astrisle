@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Archive,
@@ -50,19 +50,18 @@ import {
   isSourceHostname,
   isValidCharacterName,
 } from '@astrisle/contracts';
-import { StudioScene } from './Scene';
 import type { StudioDistrict } from './StudioCamera';
 import type { IslandLightMode } from './island-daylight';
-import { Archipelago } from './Archipelago';
 import { BudgetPanel } from './BudgetPanel';
 import { ArtifactReview, ArtifactWebSources } from './ArtifactReview';
 import { ArtifactSourceExport } from './ArtifactSourceExport';
 import { artifactVersionFamilies } from '../../../packages/artifacts/src/history';
 import { CommissionActivity } from './CommissionActivity';
 import { DailyNewsPanel, supportsDailyNews } from './DailyNewsPanel';
+import { ErrorBoundary } from './ErrorBoundary';
 import { PartnerCreator } from './PartnerCreator';
 import { PartnerSkills } from './PartnerSkills';
-import { PartnerDialogue, usePartnerDialogue, type DialogueTarget } from './PartnerDialogue';
+import { PartnerDialogue, type DialogueTarget } from './PartnerDialogue';
 import { WritebackHistory, WritebackPreview } from './WritebackHistory';
 import { GitDeliveryPanel } from './GitDeliveryPanel';
 import { SceneQualitySelect, type SceneQuality } from './render-quality';
@@ -76,6 +75,10 @@ import {
   parseIslandThemeOverrides,
 } from './islands';
 import type { IslandThemeId } from './islands';
+
+const StudioScene = lazy(() => import('./Scene').then((m) => ({ default: m.StudioScene })));
+const Archipelago = lazy(() => import('./Archipelago').then((m) => ({ default: m.Archipelago })));
+const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
 
 const islandThemeStorageKey = 'astrisle-island-themes';
 const lightStorageKey = 'astrisle-island-light-mode';
@@ -172,16 +175,24 @@ function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current;
     dialog?.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
       ref={ref}
       className="modal"
       aria-label={title}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -205,9 +216,13 @@ export function App() {
   const refreshOrder = useRef({ issued: 0, applied: 0 });
   const [snapshot, setSnapshot] = useState<ProjectSnapshot>();
   const [commissionId, setCommissionId] = useState('');
+  const [loadingCommission, setLoadingCommission] = useState(false);
+  const [failedCommissionId, setFailedCommissionId] = useState('');
   const selected = useRef('');
   const receiveSnapshot = useCallback((incoming: ProjectSnapshot) => {
     if (incoming.commission.id !== selected.current) return;
+    setLoadingCommission(false);
+    setFailedCommissionId('');
     setSnapshot((previous) =>
       previous?.commission.id === incoming.commission.id &&
       previous.lastSequence > incoming.lastSequence
@@ -227,6 +242,11 @@ export function App() {
   const dialoguePreviewRequest = useRef(0);
   const [modal, setModal] = useState<'workspace' | 'commission' | null>(null);
   const [notice, setNotice] = useState('');
+  const [noticeIsError, setNoticeIsError] = useState(false);
+  const showNotice = useCallback((text: string, isError = false) => {
+    setNotice(text);
+    setNoticeIsError(Boolean(text && isError));
+  }, []);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [applyPreview, setApplyPreview] = useState<ApplyPreview>();
@@ -256,7 +276,7 @@ export function App() {
     try {
       localStorage.setItem(islandThemeStorageKey, JSON.stringify(Object.fromEntries(next)));
     } catch {
-      setNotice('主题已应用到当前会话。无法保存到本机。');
+      showNotice('主题已应用到当前会话。无法保存到本机。');
     }
   };
   const [sceneQuality, setSceneQuality] = useState<SceneQuality>(() => {
@@ -288,16 +308,16 @@ export function App() {
     try {
       localStorage.setItem(lightStorageKey, mode);
     } catch {
-      setNotice('天色已应用到当前会话。无法保存到本机。');
+      showNotice('天色已应用到当前会话。无法保存到本机。');
     }
   };
   const [viewpoint, setViewpoint] = useState<CharacterFocus | StudioDistrict>();
   const characterFocus = isDistrict(viewpoint) ? undefined : viewpoint;
   const district = isDistrict(viewpoint) ? viewpoint : undefined;
-  const visitObservatory = () => {
+  const visitObservatory = useCallback(() => {
     setViewpoint('observatory');
     setFixed(false);
-  };
+  }, []);
   const [reduced, setReduced] = useState(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false,
   );
@@ -333,12 +353,26 @@ export function App() {
     setAccepted([]);
     setPreview(undefined);
     setTaskId('');
-    if (host && commissionId)
+    setFailedCommissionId('');
+    if (host && commissionId) {
+      setLoadingCommission(true);
       host
         .snapshot(commissionId)
-        .then(receiveSnapshot)
-        .catch((e) => setNotice(String(e)));
-  }, [commissionId, host, receiveSnapshot]);
+        .then((incoming) => {
+          receiveSnapshot(incoming);
+          if (selected.current === commissionId) setLoadingCommission(false);
+        })
+        .catch((e) => {
+          if (selected.current === commissionId) {
+            setLoadingCommission(false);
+            setFailedCommissionId(commissionId);
+          }
+          showNotice(String(e), true);
+        });
+    } else {
+      setLoadingCommission(false);
+    }
+  }, [commissionId, host, receiveSnapshot, showNotice]);
   useEffect(
     () =>
       host?.onSnapshot((s) => {
@@ -385,8 +419,14 @@ export function App() {
     setBusy(true);
     try {
       const result = (await action()) as Partial<CommandResult> | undefined;
-      if (result && 'ok' in result && !result.ok) throw new Error(result.message || '操作未完成');
-      setNotice(
+      if (result && 'ok' in result && !result.ok) {
+        if (result.code === 'cancelled') {
+          showNotice(result.message || '操作已取消');
+          return undefined;
+        }
+        throw new Error(result.message || '操作未完成');
+      }
+      showNotice(
         result && 'message' in result ? result.message || success || '已保存' : success || '已保存',
       );
       await refresh();
@@ -396,7 +436,7 @@ export function App() {
       }
       return result;
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      showNotice(e instanceof Error ? e.message : String(e), true);
       return undefined;
     } finally {
       setBusy(false);
@@ -416,24 +456,26 @@ export function App() {
     );
   const task = snapshot?.tasks.find((t) => t.id === taskId);
   const provider = bootstrap?.provider;
-  const characters = bootstrap?.characters || [...DEFAULT_CHARACTERS];
+  const characters = bootstrap?.characters ?? FALLBACK_CHARACTERS;
   const characterName = (id: string) =>
     characters.find((profile) => profile.id === id)?.displayName ||
     snapshot?.agents.find((agent) => agent.id === id)?.name ||
     id;
-  const commissionPartners =
-    snapshot?.commission.id === commissionId
-      ? snapshot.agents.filter((agent) => agent.id !== 'user')
-      : [];
+  const commissionPartners = useMemo(
+    () =>
+      snapshot?.commission.id === commissionId
+        ? snapshot.agents.filter((agent) => agent.id !== 'user')
+        : [],
+    [commissionId, snapshot],
+  );
   const activeDialogue =
     dialogueTarget?.commissionId === commissionId &&
     commissionPartners.some((agent) => agent.id === dialogueTarget.partnerId)
       ? dialogueTarget
       : undefined;
-  const dialogue = usePartnerDialogue(
-    activeDialogue,
-    provider?.configured ? host?.askPartner : undefined,
-  );
+  const isLoadingCommission =
+    loadingCommission ||
+    (Boolean(host && commissionId) && !snapshot && failedCommissionId !== commissionId);
   const panelTitle =
     panel === 'dialogue' && activeDialogue
       ? `与${characterName(activeDialogue.partnerId)}对话`
@@ -451,7 +493,7 @@ export function App() {
       bootstrapRef.current = next;
       return next;
     });
-    setNotice(`${profile.displayName} 已加入工作室`);
+    showNotice(`${profile.displayName} 已加入工作室`);
     void refresh().catch(() => {});
   };
   const artifactFamilies = useMemo(
@@ -493,10 +535,10 @@ export function App() {
       }
       if (isCurrent()) {
         setPreview(artifact);
-        if (!fromDialogue) setNotice('');
+        if (!fromDialogue) showNotice('');
       }
     } catch {
-      if (isCurrent()) setNotice('无法读取该版本的成果文件。');
+      if (isCurrent()) showNotice('无法读取该版本的成果文件。', true);
     } finally {
       if (!fromDialogue) setBusy(false);
     }
@@ -515,7 +557,7 @@ export function App() {
       setBusy(false);
     }
   };
-  const openPanel = (next: Panel) => {
+  const openPanel = useCallback((next: Panel) => {
     if (next === 'dailyNews') {
       dailyNewsTrigger.current =
         document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
@@ -525,7 +567,7 @@ export function App() {
     setPanel(next);
     setInspectorOpen(true);
     setNavOpen(false);
-  };
+  }, []);
   const closeInspector = () => {
     setInspectorOpen(false);
     if (panel === 'dailyNews') {
@@ -533,14 +575,17 @@ export function App() {
       (trigger?.isConnected ? trigger : dailyNewsNav.current)?.focus({ preventScroll: true });
     }
   };
-  const openDialogue = (partnerId: string) => {
-    if (!commissionPartners.some((agent) => agent.id === partnerId)) {
-      openPanel('tasks');
-      return;
-    }
-    setDialogueTarget({ commissionId, partnerId });
-    openPanel('dialogue');
-  };
+  const openDialogue = useCallback(
+    (partnerId: string) => {
+      if (!commissionPartners.some((agent) => agent.id === partnerId)) {
+        openPanel('tasks');
+        return;
+      }
+      setDialogueTarget({ commissionId, partnerId });
+      openPanel('dialogue');
+    },
+    [commissionId, commissionPartners, openPanel],
+  );
   const openDialogueReference = ({ kind, id }: PartnerDialogueReference) => {
     if (!activeDialogue || !snapshot || selected.current !== activeDialogue.commissionId) return;
     if (kind === 'commission' && id === snapshot.commission.id) {
@@ -566,14 +611,14 @@ export function App() {
         return;
       }
     }
-    setNotice('这份引用资料在当前委托中暂不可用。');
+    showNotice('这份引用资料在当前委托中暂不可用。');
   };
-  const switchWorkspace = (id: string) => {
+  const switchWorkspace = useCallback((id: string) => {
     setWorkspaceId(id);
     setCommissionId('');
     setInspectorOpen(false);
     setNavOpen(false);
-  };
+  }, []);
   const showOverview = () => {
     setOverview(true);
     setInspectorOpen(false);
@@ -821,35 +866,38 @@ export function App() {
             )}
           </div>
         ) : overview && !flat ? (
-          <Archipelago
-            quality={sceneQuality}
-            lightMode={lightMode}
-            workspaces={bootstrap?.workspaces || []}
-            themeOverrides={islandThemeOverrides}
-            selectedId={workspaceId}
-            onSelect={switchWorkspace}
-            reduced={reduced}
-          />
+          <Suspense fallback={<div className="stage-loading">正在加载星岛场景…</div>}>
+            <Archipelago
+              quality={sceneQuality}
+              lightMode={lightMode}
+              workspaces={bootstrap?.workspaces || []}
+              themeOverrides={islandThemeOverrides}
+              selectedId={workspaceId}
+              onSelect={switchWorkspace}
+              reduced={reduced}
+            />
+          </Suspense>
         ) : !flat ? (
-          <StudioScene
-            quality={sceneQuality}
-            key={workspaceId || 'preview'}
-            workspaceId={workspaceId || 'preview'}
-            themeId={islandTheme}
-            snapshot={snapshot}
-            onPanel={openPanel}
-            dailyNewsAvailable={dailyNewsAvailable}
-            onPartner={openDialogue}
-            reduced={reduced}
-            reset={reset}
-            fixed={fixed}
-            focus={characterFocus}
-            district={district}
-            lightMode={lightMode}
-            onVisitObservatory={visitObservatory}
-            characters={characters}
-            celebration={celebration.burst}
-          />
+          <Suspense fallback={<div className="stage-loading">正在加载星岛场景…</div>}>
+            <StudioScene
+              quality={sceneQuality}
+              workspaceId={workspaceId || 'preview'}
+              themeId={islandTheme}
+              snapshot={snapshot}
+              onPanel={openPanel}
+              dailyNewsAvailable={dailyNewsAvailable}
+              onPartner={openDialogue}
+              reduced={reduced}
+              reset={reset}
+              fixed={fixed}
+              focus={characterFocus}
+              district={district}
+              lightMode={lightMode}
+              onVisitObservatory={visitObservatory}
+              characters={characters}
+              celebration={celebration.burst}
+            />
+          </Suspense>
         ) : (
           <div className="flat-world">
             <Compass size={58} strokeWidth={0.8} />
@@ -1038,501 +1086,526 @@ export function App() {
           </div>
         </header>
         <div className="inspector-body">
-          {dialogueSource?.target.commissionId === commissionId &&
-            dialogueSource.panel === panel && (
-              <button
-                className="dialogue-return"
-                type="button"
-                onClick={() => openDialogue(dialogueSource.target.partnerId)}
-              >
-                <ArrowLeft size={14} aria-hidden="true" /> 返回对话
-              </button>
-            )}
-          {panel === 'dailyNews' ? (
-            workspace && dailyNewsHost ? (
-              inspectorOpen && (
-                <DailyNewsPanel
-                  key={workspace.id}
-                  host={dailyNewsHost}
-                  workspaceId={workspace.id}
-                />
-              )
-            ) : (
-              <Empty title="尚未选择岛屿">选择一座岛屿后，可查看它的日报邮箱。</Empty>
-            )
-          ) : panel === 'settings' ? (
-            <SettingsPanel
-              provider={provider}
-              busy={busy || (!!host && !bootstrap)}
-              reduced={reduced}
-              onReduced={setReduced}
-              quality={sceneQuality}
-              onQuality={changeSceneQuality}
-              lightMode={lightMode}
-              onLightMode={changeLightMode}
-              workspace={workspace}
-              islandTheme={islandTheme}
-              onIslandTheme={changeIslandTheme}
-              run={run}
-              host={host}
-              characters={characters}
-              onPartnerCreated={partnerCreated}
-            />
-          ) : !snapshot ? (
-            <>
-              <Empty title={host ? '尚未选择委托' : '在桌面版开始协作'}>
-                {host
-                  ? '从左侧选择已有委托，或新建一份。'
-                  : '浏览器可以浏览岛屿。创建项目和执行任务需要使用桌面版。'}
-              </Empty>
-              {host && (
+          <ErrorBoundary resetKey={panel} fallbackTitle="面板内容加载失败">
+            {dialogueSource?.target.commissionId === commissionId &&
+              dialogueSource.panel === panel && (
                 <button
-                  className="primary wide"
-                  onClick={() => setModal(workspace ? 'commission' : 'workspace')}
+                  className="dialogue-return"
+                  type="button"
+                  onClick={() => openDialogue(dialogueSource.target.partnerId)}
                 >
-                  {workspace ? '新建委托' : '创建岛屿'}
+                  <ArrowLeft size={14} aria-hidden="true" /> 返回对话
                 </button>
               )}
-            </>
-          ) : (
-            <>
-              {inspectorOpen && panel === 'dialogue' && activeDialogue && (
-                <PartnerDialogue
-                  key={activeDialogue.partnerId}
-                  name={characterName(activeDialogue.partnerId)}
-                  commission={snapshot.commission.title}
-                  dialogue={dialogue}
-                  supported={Boolean(host?.askPartner)}
-                  configured={provider?.configured === true}
-                  onBack={() => openPanel('tasks')}
-                  onSettings={() => {
-                    openPanel('settings');
-                    requestAnimationFrame(() =>
-                      document.getElementById('model-preferences')?.focus(),
-                    );
-                  }}
-                  onReference={openDialogueReference}
-                />
-              )}
-              {panel === 'goal' && (
+            {panel === 'dailyNews' ? (
+              workspace && dailyNewsHost ? (
+                inspectorOpen && (
+                  <DailyNewsPanel
+                    key={workspace.id}
+                    host={dailyNewsHost}
+                    workspaceId={workspace.id}
+                  />
+                )
+              ) : (
+                <Empty title="尚未选择岛屿">选择一座岛屿后，可查看它的日报邮箱。</Empty>
+              )
+            ) : panel === 'settings' ? (
+              <SettingsPanel
+                provider={provider}
+                busy={busy || (!!host && !bootstrap)}
+                reduced={reduced}
+                onReduced={setReduced}
+                quality={sceneQuality}
+                onQuality={changeSceneQuality}
+                lightMode={lightMode}
+                onLightMode={changeLightMode}
+                workspace={workspace}
+                islandTheme={islandTheme}
+                onIslandTheme={changeIslandTheme}
+                run={run}
+                host={host}
+                characters={characters}
+                onPartnerCreated={partnerCreated}
+              />
+            ) : !snapshot ? (
+              isLoadingCommission ? (
+                <div className="empty" role="status">
+                  <h3>正在加载委托…</h3>
+                  <p>正在读取当前委托的任务、证据与成果状态。</p>
+                </div>
+              ) : (
                 <>
-                  <div className="goal-summary">
-                    <Status value={snapshot.commission.status} />
-                    <h3>{snapshot.commission.title}</h3>
-                    <p>{snapshot.commission.goal}</p>
-                  </div>
-                  <CommissionActivity
-                    key={commissionId}
-                    snapshot={snapshot}
-                    characterName={characterName}
-                    onTask={(id) => {
-                      setTaskId(id);
-                      openPanel('tasks');
-                    }}
-                  />
-                  <h4>验收条件</h4>
-                  <ul className="criteria">
-                    {snapshot.commission.criteria.map((c) => (
-                      <li key={c.id}>
-                        <span className="criterion-circle" />
-                        {c.description}
-                      </li>
-                    ))}
-                  </ul>
-                  <h4>工作边界</h4>
-                  <dl className="facts">
-                    <dt>工作副本</dt>
-                    <dd>{snapshot.workspace.workPath}</dd>
-                    <dt>可读目录</dt>
-                    <dd>{snapshot.commission.scope.readRoots.join('\n') || '无'}</dd>
-                    <dt>可写目录</dt>
-                    <dd>{snapshot.commission.scope.writeRoots.join('\n') || '无'}</dd>
-                    <dt>运行命令</dt>
-                    <dd>{snapshot.commission.scope.allowProcess ? '允许' : '不允许'}</dd>
-                    <dt>网络访问</dt>
-                    <dd>{snapshot.commission.scope.allowNetwork ? '允许' : '不允许'}</dd>
-                    {snapshot.commission.scope.allowNetwork && (
-                      <>
-                        <dt>网页来源域名</dt>
-                        <dd>{snapshot.commission.scope.allowedHosts.join('\n') || '无'}</dd>
-                        <dt>SearXNG 搜索</dt>
-                        <dd>{snapshot.commission.scope.searchEndpoint || '未配置'}</dd>
-                      </>
-                    )}
-                  </dl>
-                  <BudgetPanel
-                    key={commissionId}
-                    commission={snapshot.commission}
-                    reworks={
-                      snapshot.events.filter((event) => event.type === 'rework_created').length
-                    }
-                    busy={busy}
-                    onSave={(budget, revision) =>
-                      run(() => host!.updateBudget(commissionId, budget, revision))
-                    }
-                  />
-                  <div className="button-row">
-                    {snapshot.commission.status === 'paused' ? (
-                      <button
-                        disabled={busy}
-                        onClick={() => run(() => host!.control(commissionId, 'resume'))}
-                      >
-                        <Play size={15} />
-                        继续
-                      </button>
-                    ) : (
-                      <button
-                        disabled={busy || snapshot.commission.status !== 'active'}
-                        onClick={() => run(() => host!.control(commissionId, 'pause'))}
-                      >
-                        <Pause size={15} />
-                        暂停
-                      </button>
-                    )}
+                  <Empty title={host ? '尚未选择委托' : '在桌面版开始协作'}>
+                    {host
+                      ? '从左侧选择已有委托，或新建一份。'
+                      : '浏览器可以浏览岛屿。创建项目和执行任务需要使用桌面版。'}
+                  </Empty>
+                  {host && (
                     <button
-                      disabled={
-                        busy || ['accepted', 'cancelled'].includes(snapshot.commission.status)
-                      }
-                      onClick={() => run(() => host!.control(commissionId, 'cancel'))}
+                      className="primary wide"
+                      onClick={() => setModal(workspace ? 'commission' : 'workspace')}
                     >
-                      <Square size={13} />
-                      取消
+                      {workspace ? '新建委托' : '创建岛屿'}
                     </button>
-                  </div>
-                  <form
-                    className="revision-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const f = e.currentTarget;
-                      const instruction = String(new FormData(f).get('instruction'));
-                      if (instruction.trim())
-                        run(() =>
-                          host!.revise(commissionId, instruction, snapshot.commission.revision),
-                        ).then((result) => {
-                          if (result) f.reset();
-                        });
+                  )}
+                </>
+              )
+            ) : (
+              <>
+                {inspectorOpen && panel === 'dialogue' && activeDialogue && (
+                  <PartnerDialogue
+                    key={`${activeDialogue.commissionId}:${activeDialogue.partnerId}`}
+                    target={activeDialogue}
+                    name={characterName(activeDialogue.partnerId)}
+                    commission={snapshot.commission.title}
+                    ask={provider?.configured ? host?.askPartner : undefined}
+                    loadHistory={host?.getPartnerDialogue}
+                    supported={Boolean(host?.askPartner)}
+                    configured={provider?.configured === true}
+                    onBack={() => openPanel('tasks')}
+                    onSettings={() => {
+                      openPanel('settings');
+                      requestAnimationFrame(() =>
+                        document.getElementById('model-preferences')?.focus(),
+                      );
                     }}
-                  >
-                    <label htmlFor="revise">补充或调整目标</label>
-                    <textarea
-                      id="revise"
-                      name="instruction"
-                      placeholder="告诉伙伴需要保留什么、调整什么…"
-                      required
-                      rows={3}
-                    />
-                    <button type="submit" disabled={busy}>
-                      <RotateCcw size={14} />
-                      提交修订
-                    </button>
-                  </form>
-                </>
-              )}
-              {panel === 'tasks' && (
-                <>
-                  {commissionPartners.length > 0 && (
-                    <div className="dialogue-entries" role="group" aria-label="委托伙伴">
-                      {commissionPartners.map(({ id }) => {
-                        const name = characterName(id);
-                        return (
-                          <button
-                            className="dialogue-entry"
-                            key={id}
-                            type="button"
-                            aria-label={`与${name}对话`}
-                            onClick={() => openDialogue(id)}
-                          >
-                            <span>{name}</span>
-                            <MessageCircle size={15} aria-hidden="true" />
-                          </button>
-                        );
-                      })}
+                    onReference={openDialogueReference}
+                  />
+                )}
+                {panel === 'goal' && (
+                  <>
+                    <div className="goal-summary">
+                      <Status value={snapshot.commission.status} />
+                      <h3>{snapshot.commission.title}</h3>
+                      <p>{snapshot.commission.goal}</p>
                     </div>
-                  )}
-                  {snapshot.tasks.length === 0 ? (
-                    <Empty title="还没有任务">计划生成后可查看每项任务的进度。</Empty>
-                  ) : (
-                    snapshot.tasks.map((t) => (
-                      <button
-                        className={`task-row ${taskId === t.id ? 'selected' : ''}`}
-                        key={t.id}
-                        onClick={() => setTaskId(t.id)}
-                      >
-                        <span
-                          className={`partner-small ${t.agentId === 'mori' || t.agentId === 'luma' ? t.agentId : 'custom-partner'}`}
-                        >
-                          {[...characterName(t.agentId)][0]}
-                        </span>
-                        <span>
-                          <b>{t.title}</b>
-                          <small>
-                            {characterName(t.agentId)} · {t.kind}
-                          </small>
-                          <Status value={t.status} />
-                        </span>
-                        <ChevronRight size={15} />
-                      </button>
-                    ))
-                  )}
-                  {task && (
-                    <section className="task-detail" id="focused-task-detail" tabIndex={-1}>
-                      <h3>{task.title}</h3>
-                      <p>{task.description}</p>
-                      <h4>当前步骤</h4>
-                      <p>{task.step || '尚未开始'}</p>
-                      {task.error && <p className="error-text">{task.error}</p>}
-                      <h4>依赖</h4>
-                      <p>
-                        {task.dependencies
-                          .map((id) => snapshot.tasks.find((t) => t.id === id)?.title || id)
-                          .join('、') || '无前置任务'}
-                      </p>
-                      <h4>使用的版本</h4>
-                      <p className="code-text">{task.inputVersions.join('\n') || '无'}</p>
-                      <button onClick={() => openPanel('evidence')}>
-                        查看检查记录
-                        <ArrowRight size={14} />
-                      </button>
-                    </section>
-                  )}
-                </>
-              )}
-              {panel === 'requests' && (
-                <>
-                  {openRequests.length === 0 ? (
-                    <Empty title="暂时不需要回复">
-                      遇到信息缺口或需要授权的操作时，伙伴会把具体问题放在这里。
-                    </Empty>
-                  ) : (
-                    openRequests.map((r) =>
-                      r.purpose === 'git_delivery' ? (
-                        <section className="request" key={r.id}>
-                          <h3>{r.title}</h3>
-                          <p>{r.detail}</p>
-                          <div className="button-row">
-                            <button type="button" onClick={() => openPanel('artifacts')}>
-                              查看 Git 交付
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void run(() => host!.answer(r.id, '暂缓推送', false))}
-                            >
-                              暂缓推送
-                            </button>
-                          </div>
-                        </section>
-                      ) : (
-                        <form
-                          className="request"
-                          key={r.id}
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const answer = String(
-                              new FormData(e.currentTarget).get('answer') || '',
-                            );
-                            run(() =>
-                              host!.answer(r.id, answer, r.kind === 'approval' ? true : undefined),
-                            );
-                          }}
-                        >
-                          <span className="request-type">
-                            {r.kind === 'approval' ? (
-                              <ShieldCheck size={16} />
-                            ) : (
-                              <CircleHelp size={16} />
-                            )}{' '}
-                            {r.kind === 'approval' ? '等待你授权' : '等待你补充'}
-                          </span>
-                          <h3>{r.title}</h3>
-                          <p className="preserve">{r.detail}</p>
-                          <label htmlFor={`answer-${r.id}`}>
-                            {r.kind === 'approval' ? '授权说明（可选）' : '你的回复'}
-                          </label>
-                          <textarea
-                            id={`answer-${r.id}`}
-                            name="answer"
-                            rows={3}
-                            required={r.kind === 'input'}
-                          />
-                          <div className="button-row">
-                            <button type="submit" className="primary" disabled={busy}>
-                              {r.kind === 'approval' ? '批准此项操作' : '发送回复'}
-                            </button>
-                            {r.kind === 'approval' && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => run(() => host!.answer(r.id, '用户拒绝授权', false))}
-                              >
-                                拒绝
-                              </button>
-                            )}
-                          </div>
-                        </form>
-                      ),
-                    )
-                  )}
-                  {snapshot.requests.filter((r) => r.status !== 'open').length > 0 && (
-                    <details>
-                      <summary>已处理的回复</summary>
-                      {snapshot.requests
-                        .filter((r) => r.status !== 'open')
-                        .map((r) => (
-                          <p key={r.id}>
-                            {r.title} · {r.status === 'rejected' ? '已拒绝' : '已回复'}
-                          </p>
-                        ))}
-                    </details>
-                  )}
-                </>
-              )}
-              {panel === 'evidence' && (
-                <>
-                  {snapshot.evidence.length === 0 ? (
-                    <Empty title="还没有检查记录">
-                      实际检查完成后，结果和完整输出会保存在这里。
-                    </Empty>
-                  ) : (
-                    snapshot.evidence.map((e) => (
-                      <details className="evidence" key={e.id} id={`evidence-${e.id}`}>
-                        <summary>
-                          <span>
-                            <b>{e.summary}</b>
-                            <small>
-                              {e.kind} · {new Date(e.createdAt).toLocaleTimeString('zh-CN')}
-                            </small>
-                          </span>
-                          <Status value={e.status} />
-                        </summary>
-                        <pre>{e.detail}</pre>
-                        <p className="code-text">{e.artifactVersionIds.join('\n')}</p>
-                      </details>
-                    ))
-                  )}
-                </>
-              )}
-              {panel === 'artifacts' && (
-                <>
-                  {snapshot.artifacts.length === 0 ? (
-                    <Empty title="暂无成果">文件提交后可在这里预览、验收和导出。</Empty>
-                  ) : (
-                    <ArtifactReview
-                      key={snapshot.commission.id}
+                    <CommissionActivity
+                      key={commissionId}
                       snapshot={snapshot}
                       characterName={characterName}
-                      families={artifactFamilies}
-                      busy={busy}
-                      selectable={selectableArtifactIds}
-                      selected={selectedArtifactIds}
-                      onSelect={(id, checked) =>
-                        setAccepted((ids) =>
-                          checked ? [...ids, id] : ids.filter((item) => item !== id),
-                        )
-                      }
-                      onPreview={(id) => void openArtifactPreview(id)}
                       onTask={(id) => {
                         setTaskId(id);
                         openPanel('tasks');
                       }}
-                      compare={(input) => host!.compareArtifacts(input)}
-                      submitRework={requestArtifactRework}
                     />
-                  )}
-                  {currentArtifacts.length > 0 && (
-                    <>
-                      <div className="accept-note">
-                        {selectableArtifactIds.size > 0
-                          ? '请选择已通过复核的当前版本。'
-                          : currentArtifacts.every((artifact) =>
-                                snapshot.commission.acceptedArtifactIds.includes(artifact.id),
-                              )
-                            ? '当前成果均已接受。'
-                            : '当前成果通过复核后可以接受。'}
-                      </div>
+                    <h4>验收条件</h4>
+                    <ul className="criteria">
+                      {snapshot.commission.criteria.map((c) => (
+                        <li key={c.id}>
+                          <span className="criterion-circle" />
+                          {c.description}
+                        </li>
+                      ))}
+                    </ul>
+                    <h4>工作边界</h4>
+                    <dl className="facts">
+                      <dt>工作副本</dt>
+                      <dd>{snapshot.workspace.workPath}</dd>
+                      <dt>可读目录</dt>
+                      <dd>{snapshot.commission.scope.readRoots.join('\n') || '无'}</dd>
+                      <dt>可写目录</dt>
+                      <dd>{snapshot.commission.scope.writeRoots.join('\n') || '无'}</dd>
+                      <dt>运行命令</dt>
+                      <dd>{snapshot.commission.scope.allowProcess ? '允许' : '不允许'}</dd>
+                      <dt>网络访问</dt>
+                      <dd>{snapshot.commission.scope.allowNetwork ? '允许' : '不允许'}</dd>
+                      {snapshot.commission.scope.allowNetwork && (
+                        <>
+                          <dt>网页来源域名</dt>
+                          <dd>{snapshot.commission.scope.allowedHosts.join('\n') || '无'}</dd>
+                          <dt>SearXNG 搜索</dt>
+                          <dd>{snapshot.commission.scope.searchEndpoint || '未配置'}</dd>
+                        </>
+                      )}
+                    </dl>
+                    <BudgetPanel
+                      key={commissionId}
+                      commission={snapshot.commission}
+                      reworks={
+                        snapshot.events.filter((event) => event.type === 'rework_created').length
+                      }
+                      busy={busy}
+                      onSave={(budget, revision) =>
+                        run(() => host!.updateBudget(commissionId, budget, revision))
+                      }
+                    />
+                    <div className="button-row">
+                      {snapshot.commission.status === 'paused' ? (
+                        <button
+                          disabled={busy}
+                          onClick={() => run(() => host!.control(commissionId, 'resume'))}
+                        >
+                          <Play size={15} />
+                          继续
+                        </button>
+                      ) : (
+                        <button
+                          disabled={busy || snapshot.commission.status !== 'active'}
+                          onClick={() => run(() => host!.control(commissionId, 'pause'))}
+                        >
+                          <Pause size={15} />
+                          暂停
+                        </button>
+                      )}
                       <button
-                        className="primary wide"
-                        disabled={busy || selectedArtifactIds.size === 0}
-                        onClick={() =>
-                          run(() => host!.accept(commissionId, [...selectedArtifactIds])).then(
-                            (result) => {
-                              if (result) setAccepted([]);
-                            },
+                        disabled={
+                          busy || ['accepted', 'cancelled'].includes(snapshot.commission.status)
+                        }
+                        onClick={() => run(() => host!.control(commissionId, 'cancel'))}
+                      >
+                        <Square size={13} />
+                        取消
+                      </button>
+                    </div>
+                    <form
+                      className="revision-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const f = e.currentTarget;
+                        const instruction = String(new FormData(f).get('instruction'));
+                        if (instruction.trim())
+                          run(() =>
+                            host!.revise(commissionId, instruction, snapshot.commission.revision),
+                          ).then((result) => {
+                            if (result) f.reset();
+                          });
+                      }}
+                    >
+                      <label htmlFor="revise">补充或调整目标</label>
+                      <textarea
+                        id="revise"
+                        name="instruction"
+                        placeholder="告诉伙伴需要保留什么、调整什么…"
+                        required
+                        rows={3}
+                      />
+                      <button type="submit" disabled={busy}>
+                        <RotateCcw size={14} />
+                        提交修订
+                      </button>
+                    </form>
+                  </>
+                )}
+                {panel === 'tasks' && (
+                  <>
+                    {commissionPartners.length > 0 && (
+                      <div className="dialogue-entries" role="group" aria-label="委托伙伴">
+                        {commissionPartners.map(({ id }) => {
+                          const name = characterName(id);
+                          return (
+                            <button
+                              className="dialogue-entry"
+                              key={id}
+                              type="button"
+                              aria-label={`与${name}对话`}
+                              onClick={() => openDialogue(id)}
+                            >
+                              <span>{name}</span>
+                              <MessageCircle size={15} aria-hidden="true" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {snapshot.tasks.length === 0 ? (
+                      <Empty title="还没有任务">计划生成后可查看每项任务的进度。</Empty>
+                    ) : (
+                      snapshot.tasks.map((t) => (
+                        <button
+                          className={`task-row ${taskId === t.id ? 'selected' : ''}`}
+                          key={t.id}
+                          onClick={() => setTaskId(t.id)}
+                        >
+                          <span
+                            className={`partner-small ${t.agentId === 'mori' || t.agentId === 'luma' ? t.agentId : 'custom-partner'}`}
+                          >
+                            {[...characterName(t.agentId)][0]}
+                          </span>
+                          <span>
+                            <b>{t.title}</b>
+                            <small>
+                              {characterName(t.agentId)} · {t.kind}
+                            </small>
+                            <Status value={t.status} />
+                          </span>
+                          <ChevronRight size={15} />
+                        </button>
+                      ))
+                    )}
+                    {task && (
+                      <section className="task-detail" id="focused-task-detail" tabIndex={-1}>
+                        <h3>{task.title}</h3>
+                        <p>{task.description}</p>
+                        <h4>当前步骤</h4>
+                        <p>{task.step || '尚未开始'}</p>
+                        {task.error && <p className="error-text">{task.error}</p>}
+                        <h4>依赖</h4>
+                        <p>
+                          {task.dependencies
+                            .map((id) => snapshot.tasks.find((t) => t.id === id)?.title || id)
+                            .join('、') || '无前置任务'}
+                        </p>
+                        <h4>使用的版本</h4>
+                        <p className="code-text">{task.inputVersions.join('\n') || '无'}</p>
+                        <button onClick={() => openPanel('evidence')}>
+                          查看检查记录
+                          <ArrowRight size={14} />
+                        </button>
+                      </section>
+                    )}
+                  </>
+                )}
+                {panel === 'requests' && (
+                  <>
+                    {openRequests.length === 0 ? (
+                      <Empty title="暂时不需要回复">
+                        遇到信息缺口或需要授权的操作时，伙伴会把具体问题放在这里。
+                      </Empty>
+                    ) : (
+                      openRequests.map((r) =>
+                        r.purpose === 'git_delivery' ? (
+                          <section className="request" key={r.id}>
+                            <h3>{r.title}</h3>
+                            <p>{r.detail}</p>
+                            <div className="button-row">
+                              <button type="button" onClick={() => openPanel('artifacts')}>
+                                查看 Git 交付
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void run(() => host!.answer(r.id, '暂缓推送', false))
+                                }
+                              >
+                                暂缓推送
+                              </button>
+                            </div>
+                          </section>
+                        ) : (
+                          <form
+                            className="request"
+                            key={r.id}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const answer = String(
+                                new FormData(e.currentTarget).get('answer') || '',
+                              );
+                              run(() =>
+                                host!.answer(
+                                  r.id,
+                                  answer,
+                                  r.kind === 'approval' ? true : undefined,
+                                ),
+                              );
+                            }}
+                          >
+                            <span className="request-type">
+                              {r.kind === 'approval' ? (
+                                <ShieldCheck size={16} />
+                              ) : (
+                                <CircleHelp size={16} />
+                              )}{' '}
+                              {r.kind === 'approval' ? '等待你授权' : '等待你补充'}
+                            </span>
+                            <h3>{r.title}</h3>
+                            <p className="preserve">{r.detail}</p>
+                            <label htmlFor={`answer-${r.id}`}>
+                              {r.kind === 'approval' ? '授权说明（可选）' : '你的回复'}
+                            </label>
+                            <textarea
+                              id={`answer-${r.id}`}
+                              name="answer"
+                              rows={3}
+                              required={r.kind === 'input'}
+                            />
+                            <div className="button-row">
+                              <button type="submit" className="primary" disabled={busy}>
+                                {r.kind === 'approval' ? '批准此项操作' : '发送回复'}
+                              </button>
+                              {r.kind === 'approval' && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    run(() => host!.answer(r.id, '用户拒绝授权', false))
+                                  }
+                                >
+                                  拒绝
+                                </button>
+                              )}
+                            </div>
+                          </form>
+                        ),
+                      )
+                    )}
+                    {snapshot.requests.filter((r) => r.status !== 'open').length > 0 && (
+                      <details>
+                        <summary>已处理的回复</summary>
+                        {snapshot.requests
+                          .filter((r) => r.status !== 'open')
+                          .map((r) => (
+                            <p key={r.id}>
+                              {r.title} · {r.status === 'rejected' ? '已拒绝' : '已回复'}
+                            </p>
+                          ))}
+                      </details>
+                    )}
+                  </>
+                )}
+                {panel === 'evidence' && (
+                  <>
+                    {snapshot.evidence.length === 0 ? (
+                      <Empty title="还没有检查记录">
+                        实际检查完成后，结果和完整输出会保存在这里。
+                      </Empty>
+                    ) : (
+                      snapshot.evidence.map((e) => (
+                        <details className="evidence" key={e.id} id={`evidence-${e.id}`}>
+                          <summary>
+                            <span>
+                              <b>{e.summary}</b>
+                              <small>
+                                {e.kind} · {new Date(e.createdAt).toLocaleTimeString('zh-CN')}
+                              </small>
+                            </span>
+                            <Status value={e.status} />
+                          </summary>
+                          <pre>{e.detail}</pre>
+                          <p className="code-text">{e.artifactVersionIds.join('\n')}</p>
+                        </details>
+                      ))
+                    )}
+                  </>
+                )}
+                {panel === 'artifacts' && (
+                  <>
+                    {snapshot.artifacts.length === 0 ? (
+                      <Empty title="暂无成果">文件提交后可在这里预览、验收和导出。</Empty>
+                    ) : (
+                      <ArtifactReview
+                        key={snapshot.commission.id}
+                        snapshot={snapshot}
+                        characterName={characterName}
+                        families={artifactFamilies}
+                        busy={busy}
+                        selectable={selectableArtifactIds}
+                        selected={selectedArtifactIds}
+                        onSelect={(id, checked) =>
+                          setAccepted((ids) =>
+                            checked ? [...ids, id] : ids.filter((item) => item !== id),
                           )
                         }
-                      >
-                        <Check size={16} />
-                        接受选中成果（{selectedArtifactIds.size}）
-                      </button>
-                      <div className="button-row">
+                        onPreview={(id) => void openArtifactPreview(id)}
+                        onTask={(id) => {
+                          setTaskId(id);
+                          openPanel('tasks');
+                        }}
+                        compare={(input) => host!.compareArtifacts(input)}
+                        submitRework={requestArtifactRework}
+                      />
+                    )}
+                    {currentArtifacts.length > 0 && (
+                      <>
+                        <div className="accept-note">
+                          {selectableArtifactIds.size > 0
+                            ? '请选择已通过复核的当前版本。'
+                            : currentArtifacts.every((artifact) =>
+                                  snapshot.commission.acceptedArtifactIds.includes(artifact.id),
+                                )
+                              ? '当前成果均已接受。'
+                              : '当前成果通过复核后可以接受。'}
+                        </div>
                         <button
-                          disabled={busy}
-                          onClick={() => run(() => host!.exportArtifacts(commissionId))}
-                        >
-                          <ArrowDownToLine size={15} />
-                          导出成果
-                        </button>
-                        <button
-                          disabled={busy}
+                          className="primary wide"
+                          disabled={busy || selectedArtifactIds.size === 0}
                           onClick={() =>
-                            run(
-                              async () => setApplyPreview(await host!.prepareApply(commissionId)),
-                              '写回预览已生成',
+                            run(() => host!.accept(commissionId, [...selectedArtifactIds])).then(
+                              (result) => {
+                                if (result) setAccepted([]);
+                              },
                             )
                           }
                         >
-                          预览写回原项目
+                          <Check size={16} />
+                          接受选中成果（{selectedArtifactIds.size}）
                         </button>
-                      </div>
-                    </>
-                  )}
-                  {snapshot.commission.acceptedArtifactIds.length > 0 && (
-                    <p className="quiet">
-                      已接受 {snapshot.commission.acceptedArtifactIds.length}{' '}
-                      项。接受成果不会自动写回原项目。
-                    </p>
-                  )}
-                  {snapshot.workspace.sourcePath &&
-                    snapshot.commission.status === 'accepted' &&
-                    host?.prepareGitDelivery &&
-                    host.latestGitDelivery && (
-                      <GitDeliveryPanel
-                        key={commissionId}
-                        host={host}
-                        commissionId={commissionId}
-                      />
+                        <div className="button-row">
+                          <button
+                            disabled={busy}
+                            onClick={() => run(() => host!.exportArtifacts(commissionId))}
+                          >
+                            <ArrowDownToLine size={15} />
+                            导出成果
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              run(
+                                async () => setApplyPreview(await host!.prepareApply(commissionId)),
+                                '写回预览已生成',
+                              )
+                            }
+                          >
+                            预览写回原项目
+                          </button>
+                        </div>
+                      </>
                     )}
-                  <WritebackHistory
-                    operations={snapshot.applyOperations ?? []}
-                    busy={busy}
-                    onInspect={(id) => {
-                      void run(async () => {
-                        await host!.inspectApply!(id);
-                      }, '已核查写回状态');
-                    }}
-                    onRollback={(id) => {
-                      void run(async () => {
-                        setApplyPreview(await host!.prepareRollback!(id));
-                      }, '恢复预览已生成');
-                    }}
-                    onBackups={(id) => {
-                      void run(() => host!.openApplyBackups!(id));
-                    }}
-                  />
-                </>
-              )}
-            </>
-          )}
+                    {snapshot.commission.acceptedArtifactIds.length > 0 && (
+                      <p className="quiet">
+                        已接受 {snapshot.commission.acceptedArtifactIds.length}{' '}
+                        项。接受成果不会自动写回原项目。
+                      </p>
+                    )}
+                    {snapshot.workspace.sourcePath &&
+                      snapshot.commission.status === 'accepted' &&
+                      host?.prepareGitDelivery &&
+                      host.latestGitDelivery && (
+                        <GitDeliveryPanel
+                          key={commissionId}
+                          host={host}
+                          commissionId={commissionId}
+                        />
+                      )}
+                    <WritebackHistory
+                      operations={snapshot.applyOperations ?? []}
+                      busy={busy}
+                      onInspect={(id) => {
+                        void run(async () => {
+                          await host!.inspectApply!(id);
+                        }, '已核查写回状态');
+                      }}
+                      onRollback={(id) => {
+                        void run(async () => {
+                          setApplyPreview(await host!.prepareRollback!(id));
+                        }, '恢复预览已生成');
+                      }}
+                      onBackups={(id) => {
+                        void run(() => host!.openApplyBackups!(id));
+                      }}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </ErrorBoundary>
         </div>
       </aside>
-      {notice && (
-        <div className="notice" role="status">
-          <span>{notice}</span>
-          <button className="icon-button" aria-label="关闭提示" onClick={() => setNotice('')}>
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      <div
+        className={`notice${notice ? '' : ' notice-empty'}`}
+        role={notice && noticeIsError ? 'alert' : 'status'}
+        aria-live="polite"
+      >
+        {notice && (
+          <>
+            <span>{notice}</span>
+            <button className="icon-button" aria-label="关闭提示" onClick={() => showNotice('')}>
+              <X size={16} />
+            </button>
+          </>
+        )}
+      </div>
       {modal === 'workspace' && (
         <WorkspaceModal
           busy={busy}

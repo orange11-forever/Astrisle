@@ -26,6 +26,7 @@ const permitted = new Set([
   'submit',
   'snapshot',
   'askPartner',
+  'getPartnerDialogue',
   'control',
   'updateBudget',
   'answer',

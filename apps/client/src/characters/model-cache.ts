@@ -37,7 +37,13 @@ async function parse(bytes: Uint8Array): Promise<ParsedCharacter> {
     }
     return url;
   });
-  const gltf = await new GLTFLoader(manager).parseAsync(new Uint8Array(bytes).buffer, '');
+  const buffer =
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : bytes.slice().buffer;
+  const gltf = await new GLTFLoader(manager).parseAsync(buffer, '');
   // GLTFLoader can recover from image errors with an untextured mesh. Make that failure visible.
   if (resourceFailed) {
     disposeResources(gltf.scenes);

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, Mailbox, Newspaper } from 'lucide-react';
 import {
   isDailyNewsUrl,
@@ -153,43 +153,83 @@ export function DailyNewsPanel({
   const draftDirty = useRef(false);
   const pendingWrite = useRef(false);
   const mailboxVersion = useRef(0);
+  const reading = useRef(false);
+  const readSequence = useRef(0);
+  const firstLoad = useRef(true);
   const sourcesHint = useId();
 
+  const refresh = useCallback(async () => {
+    if (reading.current || pendingWrite.current) return;
+    reading.current = true;
+    const sequence = ++readSequence.current;
+    const version = mailboxVersion.current;
+    try {
+      const result = await host.getDailyNewsMailbox(workspaceId);
+      if (!active.current || version !== mailboxVersion.current) return;
+      setMailbox(result);
+      setLoadError('');
+      if (!draftDirty.current) setDraft(draftFrom(result.settings));
+      if (firstLoad.current) {
+        firstLoad.current = false;
+        setSettingsOpen(!result.settings.enabled && result.issues.length === 0);
+      }
+    } catch (error) {
+      if (active.current && version === mailboxVersion.current) {
+        setLoadError(errorText(error, '暂时无法读取日报邮箱。'));
+      }
+    } finally {
+      if (readSequence.current === sequence) reading.current = false;
+    }
+  }, [host, workspaceId]);
+
   useEffect(() => {
-    let mounted = true;
-    let reading = false;
-    let firstLoad = true;
     active.current = true;
-    const refresh = async () => {
-      if (reading || pendingWrite.current) return;
-      reading = true;
-      const version = mailboxVersion.current;
-      try {
-        const result = await host.getDailyNewsMailbox(workspaceId);
-        if (!mounted || version !== mailboxVersion.current) return;
-        setMailbox(result);
-        setLoadError('');
-        if (!draftDirty.current) setDraft(draftFrom(result.settings));
-        if (firstLoad) {
-          firstLoad = false;
-          setSettingsOpen(!result.settings.enabled && result.issues.length === 0);
-        }
-      } catch (error) {
-        if (mounted && version === mailboxVersion.current) {
-          setLoadError(errorText(error, '暂时无法读取日报邮箱。'));
-        }
-      } finally {
-        reading = false;
+    reading.current = false;
+    firstLoad.current = true;
+    void refresh();
+    return () => {
+      active.current = false;
+      mailboxVersion.current++;
+    };
+  }, [refresh]);
+
+  const today = localDate();
+  const todayIssue = mailbox?.issues.find((issue) => issue.date === today);
+  const shouldPoll = Boolean(
+    mailbox?.settings.enabled &&
+      (!todayIssue || todayIssue.status === 'queued' || todayIssue.status === 'running'),
+  );
+
+  useEffect(() => {
+    if (!shouldPoll) return;
+    let timer: number | undefined;
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
       }
     };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 2_500);
-    return () => {
-      mounted = false;
-      active.current = false;
-      window.clearInterval(timer);
+    const startPolling = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void refresh();
+      }, 2_500);
     };
-  }, [host, workspaceId]);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void refresh();
+        startPolling();
+      }
+    };
+    startPolling();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [refresh, shouldPoll]);
 
   const updateMailbox = async (action: () => Promise<DailyNewsMailbox>, save: boolean) => {
     if (pendingWrite.current) return;
@@ -220,9 +260,7 @@ export function DailyNewsPanel({
     return loadError ? <p role="alert">{loadError}</p> : <p role="status">正在打开日报邮箱…</p>;
   }
 
-  const today = localDate();
   const issues = [...mailbox.issues].sort((a, b) => b.date.localeCompare(a.date));
-  const todayIssue = issues.find((issue) => issue.date === today);
   const feedUrls = draft.feeds
     .split(/\r?\n/)
     .map((line) => line.trim())

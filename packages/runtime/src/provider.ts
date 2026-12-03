@@ -1,5 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import type { ProviderInput, ToolDefinition } from '../../contracts/src/index';
+import type { ProviderInput, TokenUsage, ToolDefinition } from '../../contracts/src/index';
+import { redact } from '../../executor/src/process';
+
+export const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 120_000;
+const MAX_ERROR_SNIPPET_CHARS = 512;
+const MAX_ERROR_SNIPPET_BYTES = 4096;
+const MAX_RETRY_AFTER_MS = 5_000;
+const RETRY_BASE_DELAYS_MS = [200, 500, 1000] as const;
+
+export interface CompleteOptions {
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+}
 export interface Call {
   id: string;
   name: string;
@@ -17,6 +30,7 @@ export interface ModelResult {
   text: string;
   calls: Call[];
   native?: unknown;
+  usage?: TokenUsage;
 }
 type Kind = ProviderInput['kind'];
 type Json = Record<string, any>;
@@ -51,21 +65,66 @@ export function validateEndpoint(baseUrl: string): URL {
     throw new Error('Provider requires HTTPS (loopback HTTP is allowed)');
   return u;
 }
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : undefined;
+}
+function parseUsage(
+  inputTokens: unknown,
+  outputTokens: unknown,
+  cachedTokens?: unknown,
+): TokenUsage | undefined {
+  const input = nonNegativeInt(inputTokens);
+  const output = nonNegativeInt(outputTokens);
+  if (input === undefined && output === undefined) return undefined;
+  const cached = nonNegativeInt(cachedTokens);
+  return {
+    inputTokens: input ?? 0,
+    outputTokens: output ?? 0,
+    ...(cached !== undefined ? { cachedTokens: cached } : {}),
+  };
+}
+function extractOpenAIText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter(
+      (part): part is { type: string; text: string } =>
+        Boolean(part) &&
+        typeof part === 'object' &&
+        (part as Json).type === 'text' &&
+        typeof (part as Json).text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n');
+}
 export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
   const p = obj(payload);
   if (p.error) throw new Error('Provider returned an error');
   if (kind === 'openai-compatible') {
     const m = obj(array(p.choices)[0]?.message);
+    const usage = parseUsage(
+      p.usage?.prompt_tokens,
+      p.usage?.completion_tokens,
+      p.usage?.prompt_tokens_details?.cached_tokens,
+    );
     return {
-      text: typeof m.content === 'string' ? m.content : '',
+      text: extractOpenAIText(m.content),
       calls: (m.tool_calls == null ? [] : array(m.tool_calls)).map((c) =>
         call(c.id, c.function?.name, c.function?.arguments),
       ),
       native: m,
+      ...(usage ? { usage } : {}),
     };
   }
   if (kind === 'openai-responses') {
     const blocks = array(p.output);
+    const usage = parseUsage(
+      p.usage?.input_tokens,
+      p.usage?.output_tokens,
+      p.usage?.input_tokens_details?.cached_tokens,
+    );
     return {
       text: blocks
         .filter((b) => b.type === 'message')
@@ -77,10 +136,16 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .filter((b) => b.type === 'function_call')
         .map((c) => call(c.call_id, c.name, c.arguments)),
       native: blocks,
+      ...(usage ? { usage } : {}),
     };
   }
   if (kind === 'anthropic') {
     const blocks = array(p.content);
+    const usage = parseUsage(
+      p.usage?.input_tokens,
+      p.usage?.output_tokens,
+      p.usage?.cache_read_input_tokens,
+    );
     return {
       text: blocks
         .filter((b) => b.type === 'text')
@@ -88,10 +153,16 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .join('\n'),
       calls: blocks.filter((b) => b.type === 'tool_use').map((c) => call(c.id, c.name, c.input)),
       native: blocks,
+      ...(usage ? { usage } : {}),
     };
   }
   if (kind === 'gemini') {
     const parts = array(array(p.candidates)[0]?.content?.parts);
+    const usage = parseUsage(
+      p.usageMetadata?.promptTokenCount,
+      p.usageMetadata?.candidatesTokenCount,
+      p.usageMetadata?.cachedContentTokenCount,
+    );
     return {
       text: parts
         .filter((b) => typeof b.text === 'string')
@@ -101,6 +172,7 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .filter((b) => b.functionCall)
         .map((c) => call(c.functionCall.id, c.functionCall.name, c.functionCall.args)),
       native: parts,
+      ...(usage ? { usage } : {}),
     };
   }
   throw new Error('Unsupported provider protocol');
@@ -215,21 +287,26 @@ export function buildRequest(
   if (settings.kind === 'anthropic') {
     headers['x-api-key'] = settings.apiKey;
     headers['anthropic-version'] = '2023-06-01';
-    const conversation = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) =>
-        m.role === 'tool'
-          ? {
-              role: 'user',
-              content: [
-                {
-                  type: 'tool_result',
-                  tool_use_id: m.callId,
-                  content: m.content,
-                },
-              ],
-            }
-          : m.role === 'assistant' && m.native
+    const conversation: Array<{ role: string; content: unknown }> = [];
+    let previousWasTool = false;
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        const block = {
+          type: 'tool_result',
+          tool_use_id: m.callId,
+          content: m.content,
+        };
+        if (previousWasTool) {
+          (conversation[conversation.length - 1].content as unknown[]).push(block);
+        } else {
+          conversation.push({ role: 'user', content: [block] });
+          previousWasTool = true;
+        }
+      } else {
+        previousWasTool = false;
+        conversation.push(
+          m.role === 'assistant' && m.native
             ? {
                 role: 'assistant',
                 content: m.native,
@@ -238,7 +315,9 @@ export function buildRequest(
                 role: m.role,
                 content: m.content,
               },
-      );
+        );
+      }
+    }
     return {
       url: `${base}/messages`,
       headers,
@@ -264,31 +343,41 @@ export function buildRequest(
   }
   if (settings.kind === 'gemini') {
     headers['x-goog-api-key'] = settings.apiKey;
-    const contents = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts:
-          m.role === 'tool'
-            ? [
-                {
-                  functionResponse: {
-                    name: m.name,
-                    id: m.callId,
-                    response: {
-                      output: m.content,
-                    },
-                  },
-                },
-              ]
-            : m.role === 'assistant' && m.native
+    const contents: Array<{ role: string; parts: unknown }> = [];
+    let previousWasTool = false;
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        const part = {
+          functionResponse: {
+            name: m.name,
+            id: m.callId,
+            response: {
+              output: m.content,
+            },
+          },
+        };
+        if (previousWasTool) {
+          (contents[contents.length - 1].parts as unknown[]).push(part);
+        } else {
+          contents.push({ role: 'user', parts: [part] });
+          previousWasTool = true;
+        }
+      } else {
+        previousWasTool = false;
+        contents.push({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts:
+            m.role === 'assistant' && m.native
               ? m.native
               : [
                   {
                     text: m.content,
                   },
                 ],
-      }));
+        });
+      }
+    }
     return {
       url: `${base}/models/${encodeURIComponent(settings.model)}:generateContent`,
       headers,
@@ -337,9 +426,17 @@ export function validateArguments(
   }
   if (s.type === 'array') {
     if (!Array.isArray(value)) throw new Error(`${path}: expected array`);
+    if (typeof s.minItems === 'number' && value.length < s.minItems)
+      throw new Error(`${path}: expected at least ${s.minItems} items`);
+    if (typeof s.maxItems === 'number' && value.length > s.maxItems)
+      throw new Error(`${path}: expected at most ${s.maxItems} items`);
     for (const item of value) validateArguments(item, s.items ?? {}, path);
   }
-  if (s.type === 'string' && typeof value !== 'string') throw new Error(`${path}: expected string`);
+  if (s.type === 'string') {
+    if (typeof value !== 'string') throw new Error(`${path}: expected string`);
+    if (typeof s.maxLength === 'number' && value.length > s.maxLength)
+      throw new Error(`${path}: expected length at most ${s.maxLength}`);
+  }
   if (s.type === 'boolean' && typeof value !== 'boolean')
     throw new Error(`${path}: expected boolean`);
   if (
@@ -350,6 +447,110 @@ export function validateArguments(
   )
     throw new Error(`${path}: expected number`);
 }
+function redactText(text: string, extraSecrets?: readonly string[]): string {
+  let cleaned = redact(text, extraSecrets);
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret.length >= 8) cleaned = cleaned.replaceAll(secret, '[REDACTED]');
+    }
+  }
+  return cleaned;
+}
+function parseRetryAfterMs(headers: Headers): number | undefined {
+  const raw = headers.get('retry-after')?.trim();
+  if (!raw) return undefined;
+  if (/^\d+$/.test(raw)) {
+    return Math.min(Math.max(0, Number(raw) * 1000), MAX_RETRY_AFTER_MS);
+  }
+  const timestamp = Date.parse(raw);
+  if (Number.isFinite(timestamp)) {
+    return Math.min(Math.max(0, timestamp - Date.now()), MAX_RETRY_AFTER_MS);
+  }
+  return undefined;
+}
+function retryDelayMs(attempt: number, headers?: Headers): number {
+  const retryAfter = headers ? parseRetryAfterMs(headers) : undefined;
+  if (retryAfter !== undefined) return retryAfter;
+  const base = RETRY_BASE_DELAYS_MS[Math.min(attempt, RETRY_BASE_DELAYS_MS.length - 1)];
+  const jitter = Math.floor(Math.random() * 50);
+  return base + jitter;
+}
+async function readBoundedText(
+  response: Response,
+  limit: number,
+  signal: AbortSignal,
+): Promise<string> {
+  const contentLength = response.headers.get('content-length');
+  if (contentLength && Number(contentLength) > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Provider response exceeded ${limit} byte limit`);
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > limit) {
+      throw new Error(`Provider response exceeded ${limit} byte limit`);
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Provider response exceeded ${limit} byte limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+async function readErrorSnippet(
+  response: Response,
+  extraSecrets: readonly string[] | undefined,
+  signal: AbortSignal,
+): Promise<string> {
+  try {
+    let raw = '';
+    if (!response.body) {
+      raw = (await response.text()).slice(0, MAX_ERROR_SNIPPET_BYTES);
+    } else {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (total < MAX_ERROR_SNIPPET_BYTES) {
+          if (signal.aborted) break;
+          const { done, value } = await reader.read();
+          if (done) break;
+          const remaining = MAX_ERROR_SNIPPET_BYTES - total;
+          const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+          chunks.push(slice);
+          total += slice.byteLength;
+          if (total >= MAX_ERROR_SNIPPET_BYTES) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      raw = Buffer.concat(chunks, total).toString('utf8');
+    }
+    const compact = raw.replace(/\s+/g, ' ').trim();
+    if (!compact) return '';
+    return redactText(compact, extraSecrets).slice(0, MAX_ERROR_SNIPPET_CHARS);
+  } catch {
+    return '';
+  }
+}
 export async function complete(
   settings: ProviderInput & {
     apiKey: string;
@@ -357,31 +558,45 @@ export async function complete(
   messages: Message[],
   tools: ToolDefinition[],
   signal: AbortSignal,
+  options: CompleteOptions = {},
 ): Promise<ModelResult> {
   const request = buildRequest(settings, messages, tools);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  const maxResponseBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
+  const extraSecrets = settings.apiKey.length >= 8 ? [settings.apiKey] : undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     signal.throwIfAborted();
+    const attemptTimeout = AbortSignal.timeout(timeoutMs);
+    const attemptSignal = AbortSignal.any([signal, attemptTimeout]);
     try {
       const response = await fetch(request.url, {
         method: 'POST',
         headers: request.headers,
         body: JSON.stringify(request.body),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+        signal: attemptSignal,
         redirect: 'error',
       });
       if (!response.ok) {
         if ((response.status === 429 || response.status >= 500) && attempt < 2) {
-          await delay(250 * (attempt + 1), signal);
+          await response.body?.cancel().catch(() => {});
+          await delay(retryDelayMs(attempt, response.headers), signal);
           continue;
         }
-        throw new Error(`Provider HTTP ${response.status}`);
+        const snippet = await readErrorSnippet(response, extraSecrets, attemptSignal);
+        throw new Error(
+          snippet
+            ? `Provider HTTP ${response.status}: ${snippet}`
+            : `Provider HTTP ${response.status}`,
+        );
       }
-      return normalizeResponse(settings.kind, await response.json());
+      const raw = await readBoundedText(response, maxResponseBytes, attemptSignal);
+      return normalizeResponse(settings.kind, JSON.parse(raw));
     } catch (e) {
       if (signal.aborted) throw e;
+      const isTimeout = attemptTimeout.aborted || (e instanceof Error && e.name === 'TimeoutError');
       // No tool calls have escaped normalization when response JSON is malformed.
-      if (attempt < 2 && (e instanceof TypeError || e instanceof SyntaxError)) {
-        await delay(250 * (attempt + 1), signal);
+      if (attempt < 2 && (e instanceof TypeError || e instanceof SyntaxError || isTimeout)) {
+        await delay(retryDelayMs(attempt), signal);
         continue;
       }
       throw e;

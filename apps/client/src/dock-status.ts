@@ -3,7 +3,7 @@ import type { Bootstrap, Commission, ProjectSnapshot } from '@astrisle/contracts
 export interface DockAction {
   summary: string;
   actionLabel: string;
-  targetPanel: 'requests' | 'artifacts' | 'goal';
+  targetPanel: 'requests' | 'artifacts' | 'goal' | 'tasks';
 }
 
 export function deriveDockAction(snapshot?: ProjectSnapshot): DockAction | null {
@@ -42,6 +42,23 @@ export function deriveDockAction(snapshot?: ProjectSnapshot): DockAction | null 
       actionLabel: '查看原因',
       targetPanel: 'goal',
     };
+  }
+
+  if (snapshot.commission.status === 'active') {
+    const runningTasks = snapshot.tasks.filter((task) => task.status === 'running');
+    if (runningTasks.length > 0) {
+      const firstTitle = runningTasks[0]!.title.trim();
+      return {
+        summary:
+          runningTasks.length === 1
+            ? firstTitle
+              ? `正在进行：${firstTitle}`
+              : '1 项任务正在进行'
+            : `${runningTasks.length} 项任务正在进行`,
+        actionLabel: '查看进度',
+        targetPanel: 'tasks',
+      };
+    }
   }
 
   return null;
