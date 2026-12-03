@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRuntime, type RuntimeService } from '../../packages/runtime/src/index';
+import { createRuntime } from '../../packages/runtime/src/index';
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import type {
   Budget,

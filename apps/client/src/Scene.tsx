@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Html, RoundedBox } from '@react-three/drei';
+import { Html, RoundedBox } from './scene-primitives';
 import * as THREE from 'three';
 import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
 import type { CharacterId, CharacterProfile, ProjectSnapshot, Task } from '@astrisle/contracts';

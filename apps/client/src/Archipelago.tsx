@@ -10,7 +10,7 @@ import {
 } from 'react';
 import type { ErrorInfo, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Html, OrbitControls } from '@react-three/drei';
+import { Html, OrbitControls } from './scene-primitives';
 import * as THREE from 'three';
 import type { Workspace } from '@astrisle/contracts';
 import { islandAppearance, islandPosition } from './islands';

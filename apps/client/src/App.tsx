@@ -1,35 +1,23 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
 import {
   Archive,
   ArrowLeft,
-  ArrowDownToLine,
   ArrowRight,
-  Check,
-  ChevronRight,
-  CircleHelp,
   Compass,
   FileCheck2,
   FolderOpen,
   Inbox,
   Layers,
+  ListTodo,
+  Map as MapIcon,
   Maximize2,
-  MessageCircle,
   Newspaper,
-  Pause,
-  Play,
+  PanelRightOpen,
+  PartyPopper,
   Plus,
-  RotateCcw,
-  Send,
   Settings2,
-  ShieldCheck,
-  Square,
   X,
   ZoomIn,
-  Map as MapIcon,
-  PanelRightOpen,
-  ListTodo,
-  PartyPopper,
 } from 'lucide-react';
 import astrisleMark from '../../../docs/assets/astrisle-logo.svg';
 import type {
@@ -41,40 +29,43 @@ import type {
   HostAPI,
   PartnerDialogueReference,
   ProjectSnapshot,
-  ProviderInput,
-  Workspace,
 } from '@astrisle/contracts';
-import {
-  DEFAULT_CHARACTERS,
-  isSearchEndpoint,
-  isSourceHostname,
-  isValidCharacterName,
-} from '@astrisle/contracts';
+import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
 import type { StudioDistrict } from './StudioCamera';
 import type { IslandLightMode } from './island-daylight';
-import { BudgetPanel } from './BudgetPanel';
-import { ArtifactReview, ArtifactWebSources } from './ArtifactReview';
+import { ArtifactWebSources } from './ArtifactReview';
 import { ArtifactSourceExport } from './ArtifactSourceExport';
 import { artifactVersionFamilies } from '../../../packages/artifacts/src/history';
-import { CommissionActivity } from './CommissionActivity';
 import { DailyNewsPanel, supportsDailyNews } from './DailyNewsPanel';
 import { ErrorBoundary } from './ErrorBoundary';
-import { PartnerCreator } from './PartnerCreator';
-import { PartnerSkills } from './PartnerSkills';
 import { PartnerDialogue, type DialogueTarget } from './PartnerDialogue';
-import { WritebackHistory, WritebackPreview } from './WritebackHistory';
-import { GitDeliveryPanel } from './GitDeliveryPanel';
-import { SceneQualitySelect, type SceneQuality } from './render-quality';
+import { WritebackPreview } from './WritebackHistory';
+import type { SceneQuality } from './render-quality';
 import type { CharacterFocus, Panel } from './Scene';
 import { useCompletionCelebration } from './celebration';
 import { deriveDockAction, syncBootstrapCommission } from './dock-status';
-import {
-  islandAppearance,
-  islandThemes,
-  isIslandThemeId,
-  parseIslandThemeOverrides,
-} from './islands';
+import { islandAppearance, parseIslandThemeOverrides } from './islands';
 import type { IslandThemeId } from './islands';
+import {
+  Empty,
+  LightOptions,
+  Modal,
+  Status,
+  districtNames,
+  isDistrict,
+  panelTitles,
+  statusText,
+} from './components/StudioPrimitives';
+import { WorkspaceModal } from './components/WorkspaceModal';
+import { CommissionModal } from './components/CommissionModal';
+import { SettingsPanel } from './components/SettingsPanel';
+import {
+  ArtifactsPanel,
+  EvidencePanel,
+  GoalPanel,
+  RequestsPanel,
+  TasksPanel,
+} from './components/CommissionPanels';
 
 const StudioScene = lazy(() => import('./Scene').then((m) => ({ default: m.StudioScene })));
 const Archipelago = lazy(() => import('./Archipelago').then((m) => ({ default: m.Archipelago })));
@@ -82,131 +73,7 @@ const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
 
 const islandThemeStorageKey = 'astrisle-island-themes';
 const lightStorageKey = 'astrisle-island-light-mode';
-const districtNames: Record<StudioDistrict, string> = {
-  harbor: '花港街景',
-  lane: '制帆巷与码头',
-  garden: '温室花园',
-  nursery: '温室育苗区',
-  glasshouse: '温室内景',
-  coast: '潮池外岛',
-  observatory: '观星台',
-};
-function isDistrict(value: CharacterFocus | StudioDistrict | undefined): value is StudioDistrict {
-  return value !== undefined && Object.hasOwn(districtNames, value);
-}
-function LightOptions() {
-  return (
-    <>
-      <option value="auto">跟随本机时间</option>
-      <option value="day">白昼</option>
-      <option value="dusk">黄昏</option>
-      <option value="night">夜晚</option>
-    </>
-  );
-}
-const labels: Record<string, string> = {
-  draft: '草稿',
-  active: '进行中',
-  paused: '已暂停',
-  awaiting_acceptance: '待验收',
-  accepted: '已接受',
-  cancelling: '正在取消',
-  cancelled: '已取消',
-  failed: '失败',
-  queued: '排队中',
-  waiting_dependency: '等待前置任务',
-  running: '工作中',
-  waiting_input: '等待输入',
-  waiting_approval: '等待审批',
-  awaiting_review: '等待复核',
-  rework_required: '需要返工',
-  passed: '通过',
-  not_run: '未运行',
-  current: '当前版本',
-  stale: '历史版本',
-  missing: '文件缺失',
-};
-const panelNames: Record<Panel, string> = {
-  goal: '目标与计划',
-  tasks: '伙伴与任务',
-  dialogue: '伙伴对话',
-  evidence: '检查与证据',
-  artifacts: '成果与验收',
-  requests: '输入与审批',
-  dailyNews: '日报邮箱',
-  settings: '工作室设置',
-};
-const protocolPresets: Record<
-  ProviderInput['kind'],
-  { name: string; baseUrl: string; model: string }
-> = {
-  'openai-compatible': {
-    name: 'OpenAI 兼容 · DeepSeek / 通义等',
-    baseUrl: 'https://api.openai.com/v1',
-    model: '',
-  },
-  'openai-responses': { name: 'OpenAI Responses', baseUrl: 'https://api.openai.com/v1', model: '' },
-  anthropic: { name: 'Anthropic 原生', baseUrl: 'https://api.anthropic.com', model: '' },
-  gemini: {
-    name: 'Google Gemini 原生',
-    baseUrl: 'https://generativelanguage.googleapis.com',
-    model: '',
-  },
-};
-function Status({ value }: { value: string }) {
-  return <span className={`status status-${value}`}>{labels[value] || value}</span>;
-}
-function Empty({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="empty">
-      <h3>{title}</h3>
-      <p>{children}</p>
-    </div>
-  );
-}
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    };
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="modal"
-      aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <header>
-        <h2>{title}</h2>
-        <button className="icon-button" aria-label="关闭对话框" onClick={onClose}>
-          <X size={20} />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  );
-}
+
 export function App() {
   const host = window.astrisle;
   const [bootstrap, setBootstrap] = useState<Bootstrap>();
@@ -415,37 +282,45 @@ export function App() {
       dailyNewsHeading.current?.focus({ preventScroll: true });
     }
   }, [inspectorOpen, panel]);
-  const run = async (action: () => Promise<CommandResult | unknown>, success?: string) => {
-    setBusy(true);
-    try {
-      const result = (await action()) as Partial<CommandResult> | undefined;
-      if (result && 'ok' in result && !result.ok) {
-        if (result.code === 'cancelled') {
-          showNotice(result.message || '操作已取消');
-          return undefined;
+  const run = useCallback(
+    async (action: () => Promise<CommandResult | unknown>, success?: string) => {
+      setBusy(true);
+      try {
+        const result = (await action()) as Partial<CommandResult> | undefined;
+        if (result && 'ok' in result && !result.ok) {
+          if (result.code === 'cancelled') {
+            showNotice(result.message || '操作已取消');
+            return undefined;
+          }
+          throw new Error(result.message || '操作未完成');
         }
-        throw new Error(result.message || '操作未完成');
+        showNotice(
+          result && 'message' in result
+            ? result.message || success || '已保存'
+            : success || '已保存',
+        );
+        await refresh();
+        if (host && selected.current) {
+          const s = await host.snapshot(selected.current);
+          receiveSnapshot(s);
+        }
+        return result;
+      } catch (e) {
+        showNotice(e instanceof Error ? e.message : String(e), true);
+        return undefined;
+      } finally {
+        setBusy(false);
       }
-      showNotice(
-        result && 'message' in result ? result.message || success || '已保存' : success || '已保存',
-      );
-      await refresh();
-      if (host && selected.current) {
-        const s = await host.snapshot(selected.current);
-        receiveSnapshot(s);
-      }
-      return result;
-    } catch (e) {
-      showNotice(e instanceof Error ? e.message : String(e), true);
-      return undefined;
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [host, receiveSnapshot, refresh, showNotice],
+  );
   const workspace = bootstrap?.workspaces.find((w) => w.id === workspaceId);
   const dailyNewsHost = supportsDailyNews(host) ? host : undefined;
   const dailyNewsAvailable = !!workspace && !!dailyNewsHost;
-  const openRequests = snapshot?.requests.filter((r) => r.status === 'open') || [];
+  const openRequests = useMemo(
+    () => snapshot?.requests.filter((r) => r.status === 'open') || [],
+    [snapshot],
+  );
   const dockAction = deriveDockAction(snapshot);
   const showDockJump =
     dockAction &&
@@ -454,13 +329,15 @@ export function App() {
       (panel === dockAction.targetPanel ||
         (panel === 'requests' && dockAction.targetPanel === 'artifacts'))
     );
-  const task = snapshot?.tasks.find((t) => t.id === taskId);
   const provider = bootstrap?.provider;
   const characters = bootstrap?.characters ?? FALLBACK_CHARACTERS;
-  const characterName = (id: string) =>
-    characters.find((profile) => profile.id === id)?.displayName ||
-    snapshot?.agents.find((agent) => agent.id === id)?.name ||
-    id;
+  const characterName = useCallback(
+    (id: string) =>
+      characters.find((profile) => profile.id === id)?.displayName ||
+      snapshot?.agents.find((agent) => agent.id === id)?.name ||
+      id,
+    [characters, snapshot],
+  );
   const commissionPartners = useMemo(
     () =>
       snapshot?.commission.id === commissionId
@@ -479,7 +356,7 @@ export function App() {
   const panelTitle =
     panel === 'dialogue' && activeDialogue
       ? `与${characterName(activeDialogue.partnerId)}对话`
-      : panelNames[panel];
+      : panelTitles[panel];
   const partnerCreated = (profile: CharacterProfile) => {
     // A bootstrap read started before this write can still be in flight.
     refreshOrder.current.applied = ++refreshOrder.current.issued;
@@ -500,63 +377,59 @@ export function App() {
     () => (snapshot ? artifactVersionFamilies(snapshot) : []),
     [snapshot],
   );
-  const currentArtifacts = snapshot?.artifacts.filter((a) => a.validity === 'current') || [];
-  const selectableArtifactIds = new Set(
-    currentArtifacts
-      .filter(
-        (artifact) =>
-          !snapshot?.commission.acceptedArtifactIds.includes(artifact.id) &&
-          snapshot?.evidence.some(
-            (evidence) =>
-              evidence.kind === 'review' &&
-              evidence.status === 'passed' &&
-              evidence.artifactVersionIds.includes(artifact.versionId),
-          ),
-      )
-      .map((artifact) => artifact.id),
+  const openArtifactPreview = useCallback(
+    async (id: string, expectedVersionId?: string) => {
+      if (!host || !snapshot) return;
+      const idAtOpen = snapshot.commission.id;
+      const request = ++dialoguePreviewRequest.current;
+      const fromDialogue = expectedVersionId !== undefined;
+      const isCurrent = () =>
+        selected.current === idAtOpen && dialoguePreviewRequest.current === request;
+      if (!fromDialogue) setBusy(true);
+      try {
+        const artifact = await host.artifact(id);
+        if (
+          fromDialogue &&
+          (artifact.artifact.versionId !== expectedVersionId ||
+            artifact.artifact.commissionId !== idAtOpen)
+        ) {
+          throw new Error('The preview version does not match the requested reference.');
+        }
+        if (isCurrent()) {
+          setPreview(artifact);
+          if (!fromDialogue) showNotice('');
+        }
+      } catch {
+        if (isCurrent()) showNotice('无法读取该版本的成果文件。', true);
+      } finally {
+        if (!fromDialogue) setBusy(false);
+      }
+    },
+    [host, showNotice, snapshot],
   );
-  const selectedArtifactIds = new Set(accepted.filter((id) => selectableArtifactIds.has(id)));
-  const openArtifactPreview = async (id: string, expectedVersionId?: string) => {
-    if (!host || !snapshot) return;
-    const idAtOpen = snapshot.commission.id;
-    const request = ++dialoguePreviewRequest.current;
-    const fromDialogue = expectedVersionId !== undefined;
-    const isCurrent = () =>
-      selected.current === idAtOpen && dialoguePreviewRequest.current === request;
-    if (!fromDialogue) setBusy(true);
-    try {
-      const artifact = await host.artifact(id);
-      if (
-        fromDialogue &&
-        (artifact.artifact.versionId !== expectedVersionId ||
-          artifact.artifact.commissionId !== idAtOpen)
-      ) {
-        throw new Error('The preview version does not match the requested reference.');
+  const handlePreviewArtifact = useCallback(
+    (id: string) => {
+      void openArtifactPreview(id);
+    },
+    [openArtifactPreview],
+  );
+  const requestArtifactRework: HostAPI['requestArtifactRework'] = useCallback(
+    async (input) => {
+      setBusy(true);
+      try {
+        const response = await host!.requestArtifactRework(input);
+        void host!
+          .snapshot(input.commissionId)
+          .then(receiveSnapshot)
+          .catch(() => {});
+        if (response.ok) void refresh().catch(() => {});
+        return response;
+      } finally {
+        setBusy(false);
       }
-      if (isCurrent()) {
-        setPreview(artifact);
-        if (!fromDialogue) showNotice('');
-      }
-    } catch {
-      if (isCurrent()) showNotice('无法读取该版本的成果文件。', true);
-    } finally {
-      if (!fromDialogue) setBusy(false);
-    }
-  };
-  const requestArtifactRework: HostAPI['requestArtifactRework'] = async (input) => {
-    setBusy(true);
-    try {
-      const response = await host!.requestArtifactRework(input);
-      void host!
-        .snapshot(input.commissionId)
-        .then(receiveSnapshot)
-        .catch(() => {});
-      if (response.ok) void refresh().catch(() => {});
-      return response;
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [host, receiveSnapshot, refresh],
+  );
   const openPanel = useCallback((next: Panel) => {
     if (next === 'dailyNews') {
       dailyNewsTrigger.current =
@@ -568,6 +441,19 @@ export function App() {
     setInspectorOpen(true);
     setNavOpen(false);
   }, []);
+  const openTask = useCallback(
+    (id: string) => {
+      setTaskId(id);
+      openPanel('tasks');
+    },
+    [openPanel],
+  );
+  const openEvidence = useCallback(() => openPanel('evidence'), [openPanel]);
+  const openArtifacts = useCallback(() => openPanel('artifacts'), [openPanel]);
+  const handleSelectArtifact = useCallback((id: string, checked: boolean) => {
+    setAccepted((ids) => (checked ? [...ids, id] : ids.filter((item) => item !== id)));
+  }, []);
+  const clearAccepted = useCallback(() => setAccepted([]), []);
   const closeInspector = () => {
     setInspectorOpen(false);
     if (panel === 'dailyNews') {
@@ -766,7 +652,7 @@ export function App() {
                 <span className={`commission-dot dot-${c.status}`} />
                 <span>
                   {c.title}
-                  <small>{labels[c.status] || c.status}</small>
+                  <small>{statusText[c.status] || c.status}</small>
                 </span>
               </button>
             ))}
@@ -791,13 +677,13 @@ export function App() {
               <button
                 key={key}
                 ref={key === 'dailyNews' ? dailyNewsNav : undefined}
-                title={panelNames[key]}
-                aria-label={panelNames[key]}
+                title={panelTitles[key]}
+                aria-label={panelTitles[key]}
                 className={panel === key && inspectorOpen ? 'active' : ''}
                 onClick={() => openPanel(key)}
               >
                 <Icon size={17} />
-                {panelNames[key]}
+                {panelTitles[key]}
                 {key === 'requests' && openRequests.length > 0 && (
                   <span className="count">{openRequests.length}</span>
                 )}
@@ -1173,419 +1059,55 @@ export function App() {
                   />
                 )}
                 {panel === 'goal' && (
-                  <>
-                    <div className="goal-summary">
-                      <Status value={snapshot.commission.status} />
-                      <h3>{snapshot.commission.title}</h3>
-                      <p>{snapshot.commission.goal}</p>
-                    </div>
-                    <CommissionActivity
-                      key={commissionId}
-                      snapshot={snapshot}
-                      characterName={characterName}
-                      onTask={(id) => {
-                        setTaskId(id);
-                        openPanel('tasks');
-                      }}
-                    />
-                    <h4>验收条件</h4>
-                    <ul className="criteria">
-                      {snapshot.commission.criteria.map((c) => (
-                        <li key={c.id}>
-                          <span className="criterion-circle" />
-                          {c.description}
-                        </li>
-                      ))}
-                    </ul>
-                    <h4>工作边界</h4>
-                    <dl className="facts">
-                      <dt>工作副本</dt>
-                      <dd>{snapshot.workspace.workPath}</dd>
-                      <dt>可读目录</dt>
-                      <dd>{snapshot.commission.scope.readRoots.join('\n') || '无'}</dd>
-                      <dt>可写目录</dt>
-                      <dd>{snapshot.commission.scope.writeRoots.join('\n') || '无'}</dd>
-                      <dt>运行命令</dt>
-                      <dd>{snapshot.commission.scope.allowProcess ? '允许' : '不允许'}</dd>
-                      <dt>网络访问</dt>
-                      <dd>{snapshot.commission.scope.allowNetwork ? '允许' : '不允许'}</dd>
-                      {snapshot.commission.scope.allowNetwork && (
-                        <>
-                          <dt>网页来源域名</dt>
-                          <dd>{snapshot.commission.scope.allowedHosts.join('\n') || '无'}</dd>
-                          <dt>SearXNG 搜索</dt>
-                          <dd>{snapshot.commission.scope.searchEndpoint || '未配置'}</dd>
-                        </>
-                      )}
-                    </dl>
-                    <BudgetPanel
-                      key={commissionId}
-                      commission={snapshot.commission}
-                      reworks={
-                        snapshot.events.filter((event) => event.type === 'rework_created').length
-                      }
-                      busy={busy}
-                      onSave={(budget, revision) =>
-                        run(() => host!.updateBudget(commissionId, budget, revision))
-                      }
-                    />
-                    <div className="button-row">
-                      {snapshot.commission.status === 'paused' ? (
-                        <button
-                          disabled={busy}
-                          onClick={() => run(() => host!.control(commissionId, 'resume'))}
-                        >
-                          <Play size={15} />
-                          继续
-                        </button>
-                      ) : (
-                        <button
-                          disabled={busy || snapshot.commission.status !== 'active'}
-                          onClick={() => run(() => host!.control(commissionId, 'pause'))}
-                        >
-                          <Pause size={15} />
-                          暂停
-                        </button>
-                      )}
-                      <button
-                        disabled={
-                          busy || ['accepted', 'cancelled'].includes(snapshot.commission.status)
-                        }
-                        onClick={() => run(() => host!.control(commissionId, 'cancel'))}
-                      >
-                        <Square size={13} />
-                        取消
-                      </button>
-                    </div>
-                    <form
-                      className="revision-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const f = e.currentTarget;
-                        const instruction = String(new FormData(f).get('instruction'));
-                        if (instruction.trim())
-                          run(() =>
-                            host!.revise(commissionId, instruction, snapshot.commission.revision),
-                          ).then((result) => {
-                            if (result) f.reset();
-                          });
-                      }}
-                    >
-                      <label htmlFor="revise">补充或调整目标</label>
-                      <textarea
-                        id="revise"
-                        name="instruction"
-                        placeholder="告诉伙伴需要保留什么、调整什么…"
-                        required
-                        rows={3}
-                      />
-                      <button type="submit" disabled={busy}>
-                        <RotateCcw size={14} />
-                        提交修订
-                      </button>
-                    </form>
-                  </>
+                  <GoalPanel
+                    snapshot={snapshot}
+                    commissionId={commissionId}
+                    busy={busy}
+                    host={host}
+                    characterName={characterName}
+                    onOpenTask={openTask}
+                    run={run}
+                  />
                 )}
                 {panel === 'tasks' && (
-                  <>
-                    {commissionPartners.length > 0 && (
-                      <div className="dialogue-entries" role="group" aria-label="委托伙伴">
-                        {commissionPartners.map(({ id }) => {
-                          const name = characterName(id);
-                          return (
-                            <button
-                              className="dialogue-entry"
-                              key={id}
-                              type="button"
-                              aria-label={`与${name}对话`}
-                              onClick={() => openDialogue(id)}
-                            >
-                              <span>{name}</span>
-                              <MessageCircle size={15} aria-hidden="true" />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {snapshot.tasks.length === 0 ? (
-                      <Empty title="还没有任务">计划生成后可查看每项任务的进度。</Empty>
-                    ) : (
-                      snapshot.tasks.map((t) => (
-                        <button
-                          className={`task-row ${taskId === t.id ? 'selected' : ''}`}
-                          key={t.id}
-                          onClick={() => setTaskId(t.id)}
-                        >
-                          <span
-                            className={`partner-small ${t.agentId === 'mori' || t.agentId === 'luma' ? t.agentId : 'custom-partner'}`}
-                          >
-                            {[...characterName(t.agentId)][0]}
-                          </span>
-                          <span>
-                            <b>{t.title}</b>
-                            <small>
-                              {characterName(t.agentId)} · {t.kind}
-                            </small>
-                            <Status value={t.status} />
-                          </span>
-                          <ChevronRight size={15} />
-                        </button>
-                      ))
-                    )}
-                    {task && (
-                      <section className="task-detail" id="focused-task-detail" tabIndex={-1}>
-                        <h3>{task.title}</h3>
-                        <p>{task.description}</p>
-                        <h4>当前步骤</h4>
-                        <p>{task.step || '尚未开始'}</p>
-                        {task.error && <p className="error-text">{task.error}</p>}
-                        <h4>依赖</h4>
-                        <p>
-                          {task.dependencies
-                            .map((id) => snapshot.tasks.find((t) => t.id === id)?.title || id)
-                            .join('、') || '无前置任务'}
-                        </p>
-                        <h4>使用的版本</h4>
-                        <p className="code-text">{task.inputVersions.join('\n') || '无'}</p>
-                        <button onClick={() => openPanel('evidence')}>
-                          查看检查记录
-                          <ArrowRight size={14} />
-                        </button>
-                      </section>
-                    )}
-                  </>
+                  <TasksPanel
+                    snapshot={snapshot}
+                    commissionPartners={commissionPartners}
+                    taskId={taskId}
+                    characterName={characterName}
+                    onSelectTask={setTaskId}
+                    onOpenDialogue={openDialogue}
+                    onOpenEvidence={openEvidence}
+                  />
                 )}
                 {panel === 'requests' && (
-                  <>
-                    {openRequests.length === 0 ? (
-                      <Empty title="暂时不需要回复">
-                        遇到信息缺口或需要授权的操作时，伙伴会把具体问题放在这里。
-                      </Empty>
-                    ) : (
-                      openRequests.map((r) =>
-                        r.purpose === 'git_delivery' ? (
-                          <section className="request" key={r.id}>
-                            <h3>{r.title}</h3>
-                            <p>{r.detail}</p>
-                            <div className="button-row">
-                              <button type="button" onClick={() => openPanel('artifacts')}>
-                                查看 Git 交付
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() =>
-                                  void run(() => host!.answer(r.id, '暂缓推送', false))
-                                }
-                              >
-                                暂缓推送
-                              </button>
-                            </div>
-                          </section>
-                        ) : (
-                          <form
-                            className="request"
-                            key={r.id}
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              const answer = String(
-                                new FormData(e.currentTarget).get('answer') || '',
-                              );
-                              run(() =>
-                                host!.answer(
-                                  r.id,
-                                  answer,
-                                  r.kind === 'approval' ? true : undefined,
-                                ),
-                              );
-                            }}
-                          >
-                            <span className="request-type">
-                              {r.kind === 'approval' ? (
-                                <ShieldCheck size={16} />
-                              ) : (
-                                <CircleHelp size={16} />
-                              )}{' '}
-                              {r.kind === 'approval' ? '等待你授权' : '等待你补充'}
-                            </span>
-                            <h3>{r.title}</h3>
-                            <p className="preserve">{r.detail}</p>
-                            <label htmlFor={`answer-${r.id}`}>
-                              {r.kind === 'approval' ? '授权说明（可选）' : '你的回复'}
-                            </label>
-                            <textarea
-                              id={`answer-${r.id}`}
-                              name="answer"
-                              rows={3}
-                              required={r.kind === 'input'}
-                            />
-                            <div className="button-row">
-                              <button type="submit" className="primary" disabled={busy}>
-                                {r.kind === 'approval' ? '批准此项操作' : '发送回复'}
-                              </button>
-                              {r.kind === 'approval' && (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    run(() => host!.answer(r.id, '用户拒绝授权', false))
-                                  }
-                                >
-                                  拒绝
-                                </button>
-                              )}
-                            </div>
-                          </form>
-                        ),
-                      )
-                    )}
-                    {snapshot.requests.filter((r) => r.status !== 'open').length > 0 && (
-                      <details>
-                        <summary>已处理的回复</summary>
-                        {snapshot.requests
-                          .filter((r) => r.status !== 'open')
-                          .map((r) => (
-                            <p key={r.id}>
-                              {r.title} · {r.status === 'rejected' ? '已拒绝' : '已回复'}
-                            </p>
-                          ))}
-                      </details>
-                    )}
-                  </>
+                  <RequestsPanel
+                    snapshot={snapshot}
+                    openRequests={openRequests}
+                    busy={busy}
+                    host={host}
+                    run={run}
+                    onOpenArtifacts={openArtifacts}
+                  />
                 )}
-                {panel === 'evidence' && (
-                  <>
-                    {snapshot.evidence.length === 0 ? (
-                      <Empty title="还没有检查记录">
-                        实际检查完成后，结果和完整输出会保存在这里。
-                      </Empty>
-                    ) : (
-                      snapshot.evidence.map((e) => (
-                        <details className="evidence" key={e.id} id={`evidence-${e.id}`}>
-                          <summary>
-                            <span>
-                              <b>{e.summary}</b>
-                              <small>
-                                {e.kind} · {new Date(e.createdAt).toLocaleTimeString('zh-CN')}
-                              </small>
-                            </span>
-                            <Status value={e.status} />
-                          </summary>
-                          <pre>{e.detail}</pre>
-                          <p className="code-text">{e.artifactVersionIds.join('\n')}</p>
-                        </details>
-                      ))
-                    )}
-                  </>
-                )}
+                {panel === 'evidence' && <EvidencePanel evidence={snapshot.evidence} />}
                 {panel === 'artifacts' && (
-                  <>
-                    {snapshot.artifacts.length === 0 ? (
-                      <Empty title="暂无成果">文件提交后可在这里预览、验收和导出。</Empty>
-                    ) : (
-                      <ArtifactReview
-                        key={snapshot.commission.id}
-                        snapshot={snapshot}
-                        characterName={characterName}
-                        families={artifactFamilies}
-                        busy={busy}
-                        selectable={selectableArtifactIds}
-                        selected={selectedArtifactIds}
-                        onSelect={(id, checked) =>
-                          setAccepted((ids) =>
-                            checked ? [...ids, id] : ids.filter((item) => item !== id),
-                          )
-                        }
-                        onPreview={(id) => void openArtifactPreview(id)}
-                        onTask={(id) => {
-                          setTaskId(id);
-                          openPanel('tasks');
-                        }}
-                        compare={(input) => host!.compareArtifacts(input)}
-                        submitRework={requestArtifactRework}
-                      />
-                    )}
-                    {currentArtifacts.length > 0 && (
-                      <>
-                        <div className="accept-note">
-                          {selectableArtifactIds.size > 0
-                            ? '请选择已通过复核的当前版本。'
-                            : currentArtifacts.every((artifact) =>
-                                  snapshot.commission.acceptedArtifactIds.includes(artifact.id),
-                                )
-                              ? '当前成果均已接受。'
-                              : '当前成果通过复核后可以接受。'}
-                        </div>
-                        <button
-                          className="primary wide"
-                          disabled={busy || selectedArtifactIds.size === 0}
-                          onClick={() =>
-                            run(() => host!.accept(commissionId, [...selectedArtifactIds])).then(
-                              (result) => {
-                                if (result) setAccepted([]);
-                              },
-                            )
-                          }
-                        >
-                          <Check size={16} />
-                          接受选中成果（{selectedArtifactIds.size}）
-                        </button>
-                        <div className="button-row">
-                          <button
-                            disabled={busy}
-                            onClick={() => run(() => host!.exportArtifacts(commissionId))}
-                          >
-                            <ArrowDownToLine size={15} />
-                            导出成果
-                          </button>
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              run(
-                                async () => setApplyPreview(await host!.prepareApply(commissionId)),
-                                '写回预览已生成',
-                              )
-                            }
-                          >
-                            预览写回原项目
-                          </button>
-                        </div>
-                      </>
-                    )}
-                    {snapshot.commission.acceptedArtifactIds.length > 0 && (
-                      <p className="quiet">
-                        已接受 {snapshot.commission.acceptedArtifactIds.length}{' '}
-                        项。接受成果不会自动写回原项目。
-                      </p>
-                    )}
-                    {snapshot.workspace.sourcePath &&
-                      snapshot.commission.status === 'accepted' &&
-                      host?.prepareGitDelivery &&
-                      host.latestGitDelivery && (
-                        <GitDeliveryPanel
-                          key={commissionId}
-                          host={host}
-                          commissionId={commissionId}
-                        />
-                      )}
-                    <WritebackHistory
-                      operations={snapshot.applyOperations ?? []}
-                      busy={busy}
-                      onInspect={(id) => {
-                        void run(async () => {
-                          await host!.inspectApply!(id);
-                        }, '已核查写回状态');
-                      }}
-                      onRollback={(id) => {
-                        void run(async () => {
-                          setApplyPreview(await host!.prepareRollback!(id));
-                        }, '恢复预览已生成');
-                      }}
-                      onBackups={(id) => {
-                        void run(() => host!.openApplyBackups!(id));
-                      }}
-                    />
-                  </>
+                  <ArtifactsPanel
+                    snapshot={snapshot}
+                    commissionId={commissionId}
+                    artifactFamilies={artifactFamilies}
+                    accepted={accepted}
+                    busy={busy}
+                    host={host}
+                    characterName={characterName}
+                    onSelectArtifact={handleSelectArtifact}
+                    onClearAccepted={clearAccepted}
+                    onPreviewArtifact={handlePreviewArtifact}
+                    onOpenTask={openTask}
+                    onApplyPreview={setApplyPreview}
+                    requestArtifactRework={requestArtifactRework}
+                    run={run}
+                  />
                 )}
               </>
             )}
@@ -1709,684 +1231,5 @@ export function App() {
         </Modal>
       )}
     </div>
-  );
-}
-function WorkspaceModal({
-  busy,
-  onClose,
-  onCreate,
-  onChoose,
-}: {
-  busy: boolean;
-  onClose: () => void;
-  onCreate: (name: string, path?: string) => unknown;
-  onChoose: () => Promise<string | null>;
-}) {
-  const [path, setPath] = useState('');
-  const [error, setError] = useState('');
-  return (
-    <Modal title="创建一座新岛屿" onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onCreate(String(new FormData(e.currentTarget).get('name')), path || undefined);
-        }}
-      >
-        <p className="modal-intro">新建空白项目，或从本地目录导入工作副本。</p>
-        <label htmlFor="workspace-name">岛屿名称</label>
-        <input
-          id="workspace-name"
-          name="name"
-          placeholder="例如：我的产品网站 / 月度报告"
-          required
-          maxLength={100}
-          autoFocus
-        />
-        <label>已有项目目录（可选）</label>
-        <div className="directory-picker">
-          <span>{path || '从空白项目开始'}</span>
-          <button
-            type="button"
-            onClick={() =>
-              onChoose()
-                .then((p) => {
-                  if (p) setPath(p);
-                })
-                .catch((e) => setError(String(e)))
-            }
-          >
-            <FolderOpen size={16} />
-            选择目录
-          </button>
-        </div>
-        {path && (
-          <button type="button" className="text-button" onClick={() => setPath('')}>
-            改为空白项目
-          </button>
-        )}
-        {error && <p className="error-text">{error}</p>}
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary" disabled={busy} type="submit">
-            创建岛屿
-            <ArrowRight size={16} />
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-function CommissionModal({
-  workspace,
-  characters,
-  busy,
-  configured,
-  onClose,
-  onSettings,
-  onSubmit,
-}: {
-  workspace: Workspace;
-  characters: CharacterProfile[];
-  busy: boolean;
-  configured: boolean;
-  onClose: () => void;
-  onSettings: () => void;
-  onSubmit: (input: Parameters<NonNullable<Window['astrisle']>['submit']>[0]) => unknown;
-}) {
-  const [allowNetwork, setAllowNetwork] = useState(false);
-  const [networkError, setNetworkError] = useState<'searchEndpoint' | 'hosts'>();
-  const permissions = useRef<HTMLDetailsElement>(null);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const d = new FormData(e.currentTarget);
-    const allowedHosts = String(d.get('hosts') || '')
-      .split(',')
-      .map((host) => host.trim())
-      .filter(Boolean);
-    if (
-      allowNetwork &&
-      d.has('githubSkills') &&
-      !allowedHosts.some((host) => host.toLowerCase() === 'api.github.com')
-    )
-      allowedHosts.push('api.github.com');
-    const searchEndpoint = String(d.get('searchEndpoint') || '').trim();
-    let invalidField: typeof networkError;
-    if (searchEndpoint && !isSearchEndpoint(searchEndpoint)) invalidField = 'searchEndpoint';
-    else if (searchEndpoint && (!allowedHosts.length || !allowedHosts.every(isSourceHostname)))
-      invalidField = 'hosts';
-    if (invalidField) {
-      setNetworkError(invalidField);
-      if (permissions.current) permissions.current.open = true;
-      e.currentTarget.querySelector<HTMLInputElement>(`[name="${invalidField}"]`)?.focus();
-      return;
-    }
-    onSubmit({
-      requestId: crypto.randomUUID(),
-      workspaceId: workspace.id,
-      goal: String(d.get('goal')),
-      criteria: String(d.get('criteria'))
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean),
-      scope: {
-        readRoots: [workspace.workPath],
-        writeRoots: [workspace.workPath],
-        allowProcess: d.has('process'),
-        allowNetwork: d.has('network'),
-        allowedHosts,
-        ...(searchEndpoint ? { searchEndpoint } : {}),
-      },
-      budget: {
-        maxSteps: Number(d.get('steps')),
-        maxMinutes: Number(d.get('minutes')),
-        maxRework: 2,
-      },
-      planningMode: d.has('review') ? 'review_first' : 'auto',
-      ...(workspace.sourcePath && d.has('gitDelivery') ? { gitDeliveryRequested: true } : {}),
-    });
-  };
-  return (
-    <Modal title="新建委托" onClose={onClose}>
-      <form onSubmit={submit}>
-        <p className="modal-intro">{workspace.name}</p>
-        <label htmlFor="goal">工作目标</label>
-        <textarea
-          id="goal"
-          name="goal"
-          placeholder="例如，整理本月销售记录，生成一份带图表的报告"
-          required
-          rows={4}
-          autoFocus
-        />
-        {characters.some((profile) => profile.id.startsWith('partner-')) && (
-          <p className="field-hint commission-partners">
-            可在目标中点名分工。工作伙伴包括
-            {characters
-              .filter((profile) => profile.id !== 'user')
-              .map((profile) => profile.displayName)
-              .join('、')}
-            。
-          </p>
-        )}
-        <label htmlFor="criteria">验收条件（每行一项）</label>
-        <textarea
-          id="criteria"
-          name="criteria"
-          placeholder={'例如：\n说明数据来源与结论\n检查生成的文件能否正常打开'}
-          rows={3}
-          required
-        />
-        <details className="scope-details" ref={permissions}>
-          <summary>权限与工作预算</summary>
-          <p className="quiet">文件工具的读写范围限制在项目工作副本。</p>
-          {workspace.sourcePath && (
-            <label className="check-label">
-              <input name="gitDelivery" type="checkbox" />
-              全部验收后，在回信匣提醒我确认 Git 推送
-            </label>
-          )}
-          <label className="check-label">
-            <input name="process" type="checkbox" />
-            允许受信任的本机命令（测试、构建及工具）
-          </label>
-          <p className="process-disclosure">
-            命令会在你的电脑上执行，不在安全沙箱中。子程序可以自行访问原项目、其他文件与网络，文件和网络工具的权限范围无法限制它。仅对你信任的项目和命令开启。
-          </p>
-          <label className="check-label">
-            <input
-              name="network"
-              type="checkbox"
-              checked={allowNetwork}
-              onChange={(e) => {
-                setAllowNetwork(e.target.checked);
-                setNetworkError(undefined);
-              }}
-            />
-            允许访问网络
-          </label>
-          <label htmlFor="hosts">网页来源域名（英文逗号分隔）</label>
-          <input
-            id="hosts"
-            name="hosts"
-            placeholder="docs.example.com"
-            disabled={!allowNetwork}
-            aria-invalid={networkError === 'hosts'}
-            aria-describedby={`hosts-hint${networkError === 'hosts' ? ' web-permissions-error' : ''}`}
-            onChange={() => setNetworkError(undefined)}
-          />
-          <p className="field-hint" id="hosts-hint">
-            搜索结果和网页原文限定在这里列出的域名。使用搜索时至少填写一个域名。
-          </p>
-          {characters.some((p) => p.id !== 'user' && p.skills?.autoDiscover) && (
-            <label className="check-label">
-              <input name="githubSkills" type="checkbox" disabled={!allowNetwork} />将
-              api.github.com 加入授权域名，允许伙伴查找并下载热门公共仓库的技能
-            </label>
-          )}
-          <label htmlFor="search-endpoint">SearXNG 搜索地址（可选）</label>
-          <input
-            id="search-endpoint"
-            name="searchEndpoint"
-            inputMode="url"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="https://search.example.com/search"
-            disabled={!allowNetwork}
-            aria-invalid={networkError === 'searchEndpoint'}
-            aria-describedby={`search-hint${networkError === 'searchEndpoint' ? ' web-permissions-error' : ''}`}
-            onChange={() => setNetworkError(undefined)}
-          />
-          <p className="field-hint" id="search-hint">
-            填写已启用 JSON 格式的 SearXNG 完整搜索地址。该服务会收到搜索关键词。
-          </p>
-          {networkError && (
-            <p className="error-text" id="web-permissions-error" role="alert">
-              {networkError === 'searchEndpoint'
-                ? '请输入有效的 HTTP 或 HTTPS 搜索地址，省略凭据、查询参数和片段。'
-                : '搜索需要至少一个主机名。填写 docs.example.com 这样的主机名，省略协议、端口和路径。'}
-            </p>
-          )}
-          <label className="check-label">
-            <input name="review" type="checkbox" defaultChecked />
-            先审阅计划，再开始执行
-          </label>
-          <div className="form-columns">
-            <label>
-              最多步骤
-              <input name="steps" type="number" min={1} max={200} defaultValue={40} />
-            </label>
-            <label>
-              最多分钟
-              <input name="minutes" type="number" min={1} max={180} defaultValue={20} />
-            </label>
-          </div>
-        </details>
-        {!configured && (
-          <div className="setup-hint">
-            <p>先连接模型 API，才能让伙伴开始工作。</p>
-            <button type="button" onClick={onSettings}>
-              配置模型
-              <ArrowRight size={14} />
-            </button>
-          </div>
-        )}
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary" disabled={busy || !configured} type="submit">
-            <Send size={16} />
-            提交委托
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-function IslandThemeSelect({
-  workspace,
-  themeId,
-  onChange,
-}: {
-  workspace: Workspace;
-  themeId?: IslandThemeId;
-  onChange: (themeId?: IslandThemeId) => void;
-}) {
-  const palette = islandAppearance(workspace.id, themeId);
-  const automatic = islandAppearance(workspace.id);
-  return (
-    <section className="island-theme-settings">
-      <label htmlFor="island-theme">岛屿主题</label>
-      <div className="island-theme-picker">
-        <select
-          id="island-theme"
-          aria-describedby="island-theme-scope"
-          value={themeId ?? ''}
-          onChange={(event) => {
-            const value = event.target.value;
-            onChange(isIslandThemeId(value) ? value : undefined);
-          }}
-        >
-          <option value="">自动（{automatic.name}）</option>
-          {islandThemes.map((theme) => (
-            <option key={theme.id} value={theme.id}>
-              {theme.name}
-            </option>
-          ))}
-        </select>
-        <div className="island-theme-swatches" aria-hidden="true">
-          {[palette.grass, palette.water, palette.flower, palette.flag].map((color) => (
-            <span key={color} style={{ backgroundColor: color }} />
-          ))}
-        </div>
-      </div>
-      <p className="quiet" id="island-theme-scope">
-        仅应用于「{workspace.name}」并保存在本机。
-      </p>
-    </section>
-  );
-}
-
-function SettingsPanel({
-  provider,
-  busy,
-  reduced,
-  onReduced,
-  quality,
-  onQuality,
-  lightMode,
-  onLightMode,
-  workspace,
-  islandTheme,
-  onIslandTheme,
-  run,
-  host,
-  characters,
-  onPartnerCreated,
-}: {
-  provider?: Bootstrap['provider'];
-  busy: boolean;
-  reduced: boolean;
-  onReduced: (v: boolean) => void;
-  quality: SceneQuality;
-  onQuality: (quality: SceneQuality) => void;
-  lightMode: IslandLightMode;
-  onLightMode: (mode: IslandLightMode) => void;
-  workspace?: Workspace;
-  islandTheme?: IslandThemeId;
-  onIslandTheme: (themeId?: IslandThemeId) => void;
-  run: (fn: () => Promise<unknown>, message?: string) => Promise<unknown>;
-  host: Window['astrisle'];
-  characters: CharacterProfile[];
-  onPartnerCreated: (profile: CharacterProfile) => void;
-}) {
-  const [addedPartner, setAddedPartner] = useState<CharacterProfile['id']>();
-  const [kind, setKind] = useState<ProviderInput['kind']>(provider?.kind || 'openai-compatible');
-  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl || protocolPresets[kind].baseUrl);
-  const [model, setModel] = useState(provider?.model || protocolPresets[kind].model);
-  const keyRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (provider) {
-      setKind(provider.kind);
-      setBaseUrl(provider.baseUrl);
-      setModel(provider.model);
-    }
-  }, [provider?.kind, provider?.baseUrl, provider?.model]);
-  return (
-    <>
-      <nav className="settings-index" aria-label="设置分区">
-        {(
-          [
-            ['scene-preferences', '岛屿与场景'],
-            ['character-preferences', '角色外观'],
-            ['model-preferences', '模型连接'],
-          ] as const
-        ).map(([id, name]) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            onClick={(event) => {
-              event.preventDefault();
-              const heading = document.getElementById(id);
-              heading?.focus({ preventScroll: true });
-              heading?.scrollIntoView({ block: 'start' });
-            }}
-          >
-            {name}
-          </a>
-        ))}
-      </nav>
-      <h4 id="scene-preferences" tabIndex={-1} className="settings-heading">
-        岛屿与场景
-      </h4>
-      {workspace && (
-        <IslandThemeSelect workspace={workspace} themeId={islandTheme} onChange={onIslandTheme} />
-      )}
-      <SceneQualitySelect value={quality} onChange={onQuality} />
-      <label htmlFor="island-daylight">岛上天色</label>
-      <select
-        id="island-daylight"
-        value={lightMode}
-        onChange={(e) => onLightMode(e.target.value as IslandLightMode)}
-      >
-        <LightOptions />
-      </select>
-      <label className="check-label">
-        <input type="checkbox" checked={reduced} onChange={(e) => onReduced(e.target.checked)} />
-        减少角色动作
-      </label>
-      <h4 id="character-preferences" tabIndex={-1} className="settings-heading">
-        角色外观与名称
-      </h4>
-      <p className="field-hint">所有岛屿共用这组角色。</p>
-      <PartnerCreator
-        create={host?.createCharacter}
-        busy={busy}
-        onCreated={(profile) => {
-          setAddedPartner(profile.id);
-          onPartnerCreated(profile);
-        }}
-      />
-      <details className="model-format-help">
-        <summary>支持的模型格式</summary>
-        <p>
-          支持 GLB、自包含 glTF 2、3MF、STL、OBJ 和 FBX。模型与资源合计上限 100 MB。OBJ 的 MTL、OBJ
-          和 FBX 的贴图应放在模型目录中。STL 主要保留几何，3MF 和 OBJ 不含角色骨骼动画。暂不支持
-          Draco、Meshopt、KTX2 和部分 3MF 扩展。
-        </p>
-      </details>
-      {characters.map((profile) => (
-        <CharacterSettings
-          key={profile.id}
-          profile={profile}
-          focusImport={profile.id === addedPartner}
-          busy={busy}
-          host={host}
-          run={run}
-        />
-      ))}
-      <h4 id="model-preferences" tabIndex={-1} className="settings-heading">
-        模型连接
-      </h4>
-      <p className="field-hint">
-        {provider?.configured ? `当前模型　${provider.model}` : '尚未配置模型服务'}
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const apiKey = keyRef.current?.value;
-          run(async () => {
-            try {
-              return await host!.saveProvider({
-                kind,
-                baseUrl,
-                model,
-                ...(apiKey ? { apiKey } : {}),
-              });
-            } finally {
-              if (keyRef.current) keyRef.current.value = '';
-            }
-          }, '模型设置已保存');
-        }}
-      >
-        <label htmlFor="provider-kind">API 协议</label>
-        <select
-          id="provider-kind"
-          disabled={!!host && !provider}
-          value={kind}
-          onChange={(e) => {
-            const next = e.target.value as ProviderInput['kind'];
-            setKind(next);
-            setBaseUrl(protocolPresets[next].baseUrl);
-            setModel(protocolPresets[next].model);
-          }}
-        >
-          {Object.entries(protocolPresets).map(([value, p]) => (
-            <option value={value} key={value}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="provider-url">API 基础地址</label>
-        <input
-          id="provider-url"
-          disabled={!!host && !provider}
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          required
-          type="url"
-        />
-        <p className="field-hint">兼容协议可填写 DeepSeek、通义、硅基流动或本地服务地址。</p>
-        <label htmlFor="provider-model">模型名称</label>
-        <input
-          id="provider-model"
-          disabled={!!host && !provider}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          required
-        />
-        <label htmlFor="provider-key">API 密钥 {provider?.hasApiKey ? '· 已保存' : ''}</label>
-        <input
-          id="provider-key"
-          disabled={!!host && !provider}
-          ref={keyRef}
-          type="password"
-          autoComplete="new-password"
-          placeholder={provider?.hasApiKey ? '留空保留已有密钥' : '输入你的 API 密钥'}
-        />
-        <p className="field-hint">密钥保存在本机，不写入委托记录。</p>
-        <div className="button-row">
-          <button className="primary" disabled={!host || busy} type="submit">
-            保存设置
-          </button>
-          <button
-            type="button"
-            disabled={!host || busy || !provider?.configured}
-            onClick={() => run(() => host!.testProvider())}
-          >
-            测试连接
-          </button>
-        </div>
-      </form>
-    </>
-  );
-}
-
-function CharacterSettings({
-  profile,
-  focusImport,
-  busy,
-  host,
-  run,
-}: {
-  profile: CharacterProfile;
-  focusImport: boolean;
-  busy: boolean;
-  host: Window['astrisle'];
-  run: (fn: () => Promise<unknown>, message?: string) => Promise<unknown>;
-}) {
-  const [name, setName] = useState(profile.displayName);
-  const importButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (focusImport) importButton.current?.focus();
-  }, [focusImport]);
-  useEffect(() => setName(profile.displayName), [profile.displayName]);
-  const validName = isValidCharacterName(name);
-  return (
-    <section className="character-settings" aria-label={`${profile.displayName} 的角色设置`}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (validName && host?.updateCharacter)
-            run(
-              () => host.updateCharacter!(profile.id, { displayName: name.trim() }),
-              '角色名称已保存',
-            );
-        }}
-      >
-        <label htmlFor={`character-name-${profile.id}`}>{profile.displayName} 的显示名称</label>
-        <input
-          id={`character-name-${profile.id}`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          maxLength={80}
-        />
-        <div className="button-row">
-          <button
-            type="submit"
-            disabled={busy || !host?.updateCharacter || !validName}
-            aria-label={`保存 ${profile.displayName} 的名称`}
-          >
-            保存名称
-          </button>
-          <button
-            type="button"
-            ref={importButton}
-            disabled={busy || (!host?.importCharacter && !host?.prepareCharacterImport)}
-            aria-label={`为${profile.displayName}导入模型`}
-            onClick={() =>
-              run(async () => {
-                let imported: CharacterProfile | null;
-                if (host?.prepareCharacterImport && host.completeCharacterImport) {
-                  const pending = await host.prepareCharacterImport(profile.id);
-                  if (!pending) return { ok: true, message: '已取消导入，角色保持不变' };
-                  try {
-                    const { inspectCharacterImport } = await import('./characters/model-cache');
-                    const inspection = await inspectCharacterImport(pending.bytes);
-                    imported = await host.completeCharacterImport(
-                      profile.id,
-                      pending.importId,
-                      inspection,
-                    );
-                  } finally {
-                    await host.cancelCharacterImport?.(pending.importId);
-                  }
-                } else {
-                  imported = await host!.importCharacter!(profile.id);
-                }
-                return {
-                  ok: true,
-                  message: imported ? '角色模型已保存，场景正在加载' : '已取消导入，角色保持不变',
-                };
-              })
-            }
-          >
-            {profile.model ? '替换模型' : '导入模型'}
-          </button>
-        </div>
-      </form>
-      {profile.model ? (
-        <>
-          <p className="field-hint">
-            {profile.model.filename} · {(profile.model.byteLength / 1024 / 1024).toFixed(1)} MB ·{' '}
-            {profile.model.triangleCount.toLocaleString()} 个三角形
-          </p>
-          <p className="quiet">
-            {profile.model.animationCount > 0
-              ? `包含 ${profile.model.animationCount} 个动画片段。`
-              : profile.model.hasSkins
-                ? '包含骨骼，没有动画片段；角色整体移动。'
-                : '没有内置动画；适合的直立模型会尝试基础步态。'}
-          </p>
-          {profile.model.triangleCount > 200_000 && (
-            <p className="field-hint">
-              模型面数较高；多个角色共用网格和贴图。若仍卡顿，可导出面数更低的模型替换。
-            </p>
-          )}
-          <label htmlFor={`character-orientation-${profile.id}`}>
-            {profile.displayName} 的模型朝向
-          </label>
-          <select
-            id={`character-orientation-${profile.id}`}
-            value={profile.rotationY ?? 0}
-            disabled={busy || !host?.updateCharacter}
-            onChange={(event) =>
-              run(
-                () =>
-                  host!.updateCharacter!(profile.id, {
-                    rotationY: Number(event.target.value) as NonNullable<
-                      CharacterProfile['rotationY']
-                    >,
-                  }),
-                '角色朝向已保存',
-              )
-            }
-          >
-            <option value={0}>原始朝向</option>
-            <option value={90}>右转90°</option>
-            <option value={180}>转180°</option>
-            <option value={270}>左转90°</option>
-          </select>
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy || !host?.updateCharacter}
-            aria-label={`重置${profile.displayName}的模型`}
-            onClick={() =>
-              run(
-                () => host!.updateCharacter!(profile.id, { resetModel: true }),
-                '已恢复默认角色模型',
-              )
-            }
-          >
-            恢复默认模型
-          </button>
-        </>
-      ) : (
-        <p className="field-hint">使用默认角色模型。</p>
-      )}
-      {profile.id !== 'user' && host?.updateCharacter && (
-        <PartnerSkills
-          saved={profile.skills}
-          busy={busy}
-          onSave={(skills) =>
-            run(() => host.updateCharacter!(profile.id, { skills }), '伙伴技能已保存')
-          }
-        />
-      )}
-    </section>
   );
 }

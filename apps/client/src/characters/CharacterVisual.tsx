@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { Html } from '../scene-primitives';
 import * as THREE from 'three';
 import type { CharacterProfile } from '@astrisle/contracts';
 import { createBlueWhaleGirl } from './blue-whale-girl';
