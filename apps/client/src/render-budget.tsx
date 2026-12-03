@@ -15,48 +15,28 @@ export function scheduleSceneFrames(
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let rafId: number | undefined;
-  let lastTimestamp: number | undefined;
-  let accumulated = 0;
 
   const useRaf =
     typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function';
 
-  const tick = (timestamp: number) => {
+  // Pace with a timer gap before aligning to the next VSync via rAF so slow software
+  // renderers (e.g. CI SwiftShader) always yield the main thread between ambient frames.
+  const draw = () => {
     rafId = undefined;
     if (stopped) return;
-    if (lastTimestamp !== undefined) {
-      const delta = timestamp - lastTimestamp;
-      if (delta > 0) {
-        accumulated += delta;
-        if (accumulated >= ambientFrameInterval) {
-          accumulated =
-            accumulated >= ambientFrameInterval * 2 ? 0 : accumulated - ambientFrameInterval;
-          invalidate();
-        }
-      }
-    }
-    lastTimestamp = timestamp;
-    if (!stopped) rafId = requestAnimationFrame(tick);
+    invalidate();
+    if (!stopped && !reduced) timer = setTimeout(scheduleNext, ambientFrameDelay);
   };
 
-  const draw = () => {
-    if (stopped) return;
-    invalidate();
-    if (!stopped && !reduced) timer = setTimeout(draw, ambientFrameDelay);
+  const scheduleNext = () => {
+    timer = undefined;
+    if (stopped || reduced) return;
+    if (useRaf) rafId = requestAnimationFrame(draw);
+    else draw();
   };
 
   // Refresh immediately on mount, motion changes, or focus restoration.
-  if (active) {
-    if (useRaf) {
-      invalidate();
-      if (!stopped && !reduced) {
-        lastTimestamp = typeof performance !== 'undefined' ? performance.now() : undefined;
-        rafId = requestAnimationFrame(tick);
-      }
-    } else {
-      draw();
-    }
-  }
+  if (active) draw();
 
   return () => {
     stopped = true;

@@ -172,11 +172,9 @@ describe('ambient scene frame budget', () => {
     stop();
   });
 
-  it('paces ambient frames on requestAnimationFrame with a 30fps accumulator when available', () => {
+  it('waits a timer gap before aligning ambient frames to requestAnimationFrame', () => {
     const callbacks = new Map<number, FrameRequestCallback>();
     let nextId = 1;
-    let now = 0;
-    vi.stubGlobal('performance', { now: () => now });
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       const id = nextId++;
       callbacks.set(id, cb);
@@ -187,26 +185,35 @@ describe('ambient scene frame budget', () => {
     });
 
     const frames: number[] = [];
-    const stop = scheduleSceneFrames(() => frames.push(now), {
+    const stop = scheduleSceneFrames(() => frames.push(Date.now()), {
       active: true,
       reduced: false,
     });
     expect(frames).toEqual([0]);
-    expect(callbacks.size).toBe(1);
+    // No back-to-back rAF is queued until the 34ms idle gap expires.
+    expect(callbacks.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
 
-    // Simulate 60Hz VSync ticks for 1 second (60 ticks at 16.67ms each).
-    for (let i = 1; i <= 60; i++) {
-      now = i * (1000 / 60);
+    vi.advanceTimersByTime(34);
+    expect(callbacks.size).toBe(1);
+    expect(frames).toEqual([0]);
+
+    const flushRaf = () => {
       const pending = [...callbacks.entries()];
       callbacks.clear();
-      for (const [, cb] of pending) cb(now);
-    }
-    expect(frames.length).toBeGreaterThanOrEqual(29);
-    expect(frames.length).toBeLessThanOrEqual(31);
-    expect(callbacks.size).toBe(1);
+      for (const [, cb] of pending) cb(Date.now());
+    };
+    flushRaf();
+    expect(frames).toEqual([0, 34]);
+    expect(callbacks.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
 
+    // Cancel while an rAF is pending and ensure both timer and rAF are cleared.
+    vi.advanceTimersByTime(34);
+    expect(callbacks.size).toBe(1);
     stop();
     expect(callbacks.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('does not schedule requestAnimationFrame when reduced motion or inactive', () => {

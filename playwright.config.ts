@@ -27,7 +27,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   retries: process.env.CI ? 1 : 0,
-  workers: 2,
+  workers: process.env.CI ? 1 : 2,
   use: {
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
@@ -36,7 +36,7 @@ export default defineConfig({
     {
       name: 'browser',
       testIgnore: electronSpecs,
-      workers: 2,
+      workers: process.env.CI ? 1 : 2,
       use: {
         channel: 'msedge',
         baseURL: 'http://127.0.0.1:5173',
