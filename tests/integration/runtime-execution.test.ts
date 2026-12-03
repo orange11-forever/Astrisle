@@ -1,6 +1,6 @@
 /** A scripted loopback HTTP provider tests protocol and runtime state. It is not real-model validation. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { createServer, type Server } from 'node:http';
+import { createServer } from 'node:http';
 import { mkdtemp, realpath, readFile, rm, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';

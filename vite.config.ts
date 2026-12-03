@@ -25,10 +25,7 @@ export default defineConfig({
           if (normalized.includes('/node_modules/three/')) {
             return 'vendor-three';
           }
-          if (
-            normalized.includes('/node_modules/@react-three/fiber/') ||
-            normalized.includes('/node_modules/@react-three/drei/')
-          ) {
+          if (normalized.includes('/node_modules/@react-three/fiber/')) {
             return 'vendor-r3f';
           }
           if (normalized.includes('/node_modules/lucide-react/')) {

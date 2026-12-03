@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { Html } from './scene-primitives';
 import { Quaternion, Vector3 } from 'three';
 
 type Vector = [number, number, number];

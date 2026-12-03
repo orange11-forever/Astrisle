@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type {
   AgentIdentity,
@@ -22,16 +22,13 @@ import type {
   PartnerDialogueReply,
   ProjectSnapshot,
   RuntimeOptions,
-  Scope,
   SubmitInput,
   Task,
-  TokenUsage,
-  ToolDefinition,
   Workspace,
 } from '../../contracts/src/index';
 import { RuntimeStore } from '../../persistence/src/index';
-import { agents, invalidateLineage, ready, validatePlan } from '../../domain/src/index';
-import { blobPath, hash, publishArtifact, readArtifact } from '../../artifacts/src/index';
+import { agents, invalidateLineage, ready } from '../../domain/src/index';
+import { blobPath, readArtifact } from '../../artifacts/src/index';
 import { compareArtifactVersions } from '../../artifacts/src/compare';
 import { saveSourceExport } from './source-export';
 import { findArtifactVersion, validatePartnerSkillSettings } from '../../contracts/src/index';
@@ -39,51 +36,59 @@ import type { SourceExportInput } from '../../contracts/src/index';
 import {
   createWorkspaceStorage,
   createTaskWorkspace,
-  integrateTaskWorkspace,
-  previewTaskWorkspaceChanges,
   exportWorkspace as exportWorkspaceStorage,
 } from '../../workspace/src/index';
 import { SafeApplyService } from '../../workspace/src/apply';
 import { GitDeliveryService } from '../../workspace/src/git-delivery';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from '../../contracts/src/git-delivery';
 import { assertPlainPath } from '../../executor/src/path-guard';
-import { redact } from '../../executor/src/process';
-import { complete, validateArguments, type Call, type Message } from './provider';
-import { createGitHubSkillTools, createPlanTool, runtimeTools } from './tools';
+import { complete, validateArguments, type Message } from './provider';
+import { createGitHubSkillTools, runtimeTools } from './tools';
 import {
   activeGitHubSkills,
   discoveredGitHubRepositories,
   GitHubSkillClient,
-  githubSkillAcquire,
   githubSkillAuthorization,
-  githubSkillCallKind,
-  githubSkillFindRepositories,
-  githubSkillRepositoryAuthorized,
-  githubSkillSearch,
-  maxActiveGitHubSkills,
-  maxActiveGitHubSkillBytes,
-  maxGitHubSkillAcquisitions,
-  maxGitHubSkillRepositorySearches,
-  maxGitHubSkillSearches,
   partnerWithoutSkillSettings,
-  plannerPartner,
-  searchedGitHubCandidate,
-  validateGitHubSkillRepositoryTopics,
 } from './github-skills';
 import { buildTaskContinuation, summarizeTaskEvidence } from './task-context';
 import { budgetExhausted, validBudget } from './budget';
 import { RuntimeOwnership } from './ownership';
 import { answerPartnerQuestion, dialogueError, validateDialogueInput } from './partner-dialogue';
-import { artifactWebSources, canSearchWeb, hasReviewedWebSources } from './web-research';
+import { canSearchWeb } from './web-research';
 import { DailyNewsScheduler, type DailyNewsWakeState } from './daily-news-scheduler';
 export type { DailyNewsWakeState } from './daily-news-scheduler';
 import {
   directedReworkOutputs,
-  pathComparisonKey,
   previousTaskIds,
   previousTaskOutputs,
   scheduleArtifactRework,
 } from './artifact-rework';
+import {
+  artifactWithoutWebSources,
+  canonical,
+  compactMessagesForContext,
+  executionEnvironment,
+  grantedTool,
+  hasTaintedUpstream,
+  interruptedTitle,
+  now,
+  OutcomeUnknownError,
+  pendingTaskRequest,
+  redactString,
+  redactValue,
+  result,
+  reviewContextArtifacts,
+  serializeToolResultForModel,
+  waitForTaskRequests,
+  webSourcesUnverified,
+  type RunningEntry,
+  type RuntimeContext,
+} from './runtime-helpers';
+import { recoverRuntimeState, requireCallReconciliation } from './runtime-recovery';
+import { RuntimeBudgetClock } from './runtime-budget-clock';
+import { runCommissionPlanner } from './runtime-planner';
+import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
 export interface RuntimeService {
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
   latestGitDelivery(id: string): Promise<GitDeliveryReceipt | null>;
@@ -125,217 +130,6 @@ export interface RuntimeService {
   subscribe(listener: (snapshot: ProjectSnapshot) => void): () => void;
   testProvider(): Promise<CommandResult>;
   close(): Promise<void>;
-}
-const now = () => new Date().toISOString();
-const webSourcesUnverified = 'web_sources_unverified';
-const safelyInterruptibleCalls = new Set(['model', 'plan', githubSkillCallKind]);
-const MAX_TOOL_RESULT_CHARS = 32_768;
-const MAX_CONTEXT_CHARS = 120_000;
-const COMPACT_TOOL_HEAD_CHARS = 600;
-const TOOL_OUTPUT_TRUNCATED_MARKER = '\n[tool output truncated for model context]\n';
-const PRESERVED_TOOL_KEYS = [
-  'ok',
-  'code',
-  'evidenceId',
-  'artifactId',
-  'versionId',
-  'sha256',
-  'requestId',
-  'verdict',
-] as const;
-const PRESERVED_TOOL_ARRAY_KEYS = ['expectedVersionIds', 'inputVersionIds'] as const;
-
-function redactString(text: string, extraSecrets?: readonly string[]): string {
-  let cleaned = redact(text, extraSecrets);
-  if (extraSecrets) {
-    for (const secret of extraSecrets) {
-      if (secret.length >= 8) cleaned = cleaned.replaceAll(secret, '[REDACTED]');
-    }
-  }
-  return cleaned;
-}
-
-function redactValue<T>(value: T, extraSecrets?: readonly string[], depth = 0): T {
-  if (depth > 12 || value === null || value === undefined) return value;
-  if (typeof value === 'string') return redactString(value, extraSecrets) as T;
-  if (Array.isArray(value))
-    return value.map((item) => redactValue(item, extraSecrets, depth + 1)) as T;
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>))
-      out[key] = redactValue(item, extraSecrets, depth + 1);
-    return out as T;
-  }
-  return value;
-}
-
-function extractPreservedToolFields(value: unknown): Record<string, unknown> {
-  const preserved: Record<string, unknown> = {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return preserved;
-  const record = value as Record<string, unknown>;
-  for (const key of PRESERVED_TOOL_KEYS) {
-    const item = record[key];
-    if (typeof item === 'boolean' || (typeof item === 'string' && item.length <= 256)) {
-      preserved[key] = item;
-    }
-  }
-  for (const key of PRESERVED_TOOL_ARRAY_KEYS) {
-    const item = record[key];
-    if (Array.isArray(item)) preserved[key] = item.slice(0, 64);
-  }
-  return preserved;
-}
-
-function serializeToolResultForModel(output: unknown, maxChars = MAX_TOOL_RESULT_CHARS): string {
-  const serialized = JSON.stringify(output);
-  if (serialized.length <= maxChars) return serialized;
-  const preserved = extractPreservedToolFields(output);
-  const rawText =
-    output &&
-    typeof output === 'object' &&
-    !Array.isArray(output) &&
-    typeof (output as Record<string, unknown>).output === 'string'
-      ? ((output as Record<string, unknown>).output as string)
-      : serialized;
-  const overhead = JSON.stringify({
-    ...preserved,
-    truncated: true,
-    output: TOOL_OUTPUT_TRUNCATED_MARKER,
-  }).length;
-  let budget = Math.max(256, maxChars - overhead - 128);
-  while (budget >= 64) {
-    const headLen = Math.floor(budget * 0.6);
-    const tailLen = Math.max(0, budget - headLen);
-    const head = rawText.slice(0, headLen);
-    const tail = tailLen > 0 ? rawText.slice(-tailLen) : '';
-    const candidate = JSON.stringify({
-      ...preserved,
-      truncated: true,
-      output: `${head}${TOOL_OUTPUT_TRUNCATED_MARKER}${tail}`,
-    });
-    if (candidate.length <= maxChars) return candidate;
-    budget = Math.floor(budget * 0.75);
-  }
-  return JSON.stringify({ ...preserved, truncated: true });
-}
-
-function messagesCharLength(messages: readonly Message[]): number {
-  let total = 0;
-  for (const m of messages) {
-    total += m.content.length;
-    if (m.calls?.length) total += JSON.stringify(m.calls).length;
-  }
-  return total;
-}
-
-function compactMessagesForContext(
-  messages: Message[],
-  maxTotalChars = MAX_CONTEXT_CHARS,
-  headChars = COMPACT_TOOL_HEAD_CHARS,
-): void {
-  if (messagesCharLength(messages) <= maxTotalChars) return;
-  const cutoff = Math.max(0, messages.length - 6);
-  for (let i = 0; i < cutoff; i++) {
-    const m = messages[i];
-    if (m.role !== 'tool') continue;
-    if (m.content.length <= headChars + 256) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(m.content);
-    } catch {
-      parsed = undefined;
-    }
-    const preserved = extractPreservedToolFields(parsed);
-    const sourceText =
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      typeof (parsed as Record<string, unknown>).output === 'string'
-        ? ((parsed as Record<string, unknown>).output as string)
-        : m.content;
-    m.content = JSON.stringify({
-      ...preserved,
-      compacted: true,
-      summary: sourceText.slice(0, headChars),
-    });
-    if (messagesCharLength(messages) <= maxTotalChars) break;
-  }
-}
-
-function hasTaintedUpstream(snapshot: ProjectSnapshot, taskId: string): boolean {
-  const byId = new Map(snapshot.tasks.map((t) => [t.id, t]));
-  const start = byId.get(taskId);
-  if (!start) return false;
-  const visited = new Set<string>([taskId]);
-  const queue = [...start.dependencies, ...(start.replacesTaskId ? [start.replacesTaskId] : [])];
-  while (queue.length) {
-    const currentId = queue.shift()!;
-    if (visited.has(currentId)) continue;
-    visited.add(currentId);
-    const current = byId.get(currentId);
-    if (!current) continue;
-    if (current.externalSkillTainted) return true;
-    for (const dep of current.dependencies) queue.push(dep);
-    if (current.replacesTaskId) queue.push(current.replacesTaskId);
-  }
-  return false;
-}
-function executionEnvironment(scope: Scope, gitDeliveryRequested = false) {
-  return {
-    platform: process.platform,
-    nodeExecutable: process.versions.electron ? undefined : process.execPath,
-    allowProcess: scope.allowProcess,
-    allowNetwork: scope.allowNetwork,
-    ...(gitDeliveryRequested && {
-      gitDelivery:
-        'The desktop will offer to push the independently reviewed files after the user accepts them and confirms the destination. Assign only production and review of the requested files; do not run git push or open a PR as a task.',
-    }),
-    note: 'Use only confirmed absolute executable paths. Do not guess paths from another OS. process_run accepts input as UTF-8 stdin. Tool permissions still apply.',
-  };
-}
-function grantedTool(tool: ToolDefinition, scope: Scope) {
-  return (
-    (tool.effect !== 'process' || scope.allowProcess) &&
-    (tool.effect !== 'network' || scope.allowNetwork) &&
-    (tool.name !== 'web_search' || canSearchWeb(scope))
-  );
-}
-function artifactWithoutWebSources({ webSources: _webSources, ...artifact }: Artifact) {
-  return artifact;
-}
-function reviewContextArtifacts(
-  artifacts: readonly Artifact[],
-  inputs: readonly Artifact[],
-): ReturnType<typeof artifactWithoutWebSources>[] {
-  const allowed = new Set<string>();
-  for (const input of inputs) {
-    let cursor: Artifact | undefined = input;
-    while (cursor && !allowed.has(cursor.versionId)) {
-      allowed.add(cursor.versionId);
-      cursor = cursor.previousVersionId
-        ? artifacts.find((a) => a.versionId === cursor!.previousVersionId)
-        : undefined;
-    }
-  }
-  return artifacts.filter((a) => allowed.has(a.versionId)).map(artifactWithoutWebSources);
-}
-const result = (ok: boolean, message: string, code?: string): CommandResult => ({
-  ok,
-  message,
-  ...(code
-    ? {
-        code,
-      }
-    : {}),
-});
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object')
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
-      .join(',')}}`;
-  return JSON.stringify(value);
 }
 export function createRuntime(options: RuntimeOptions): RuntimeService {
   const runtime = new Runtime(options);
@@ -417,69 +211,13 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
     },
   };
 }
-class OutcomeUnknownError extends Error {}
-const interruptedTitle = 'Inspect interrupted task';
-const artifactInspectionTools = new Set([
-  'workspace_read',
-  'inspect_delivery',
-  // Saved evidence can refer to tools that are no longer offered for new calls.
-  'office_inspect',
-  'office_verify',
-]);
-type RenderedOutput = { path: string; sha256: string; sourceVersionId: string };
-
-function renderedPublication(
-  snapshot: ProjectSnapshot,
-  taskId: string,
-  workPath: string,
-  outputPath: string,
-): RenderedOutput | null | undefined {
-  let attempted = false;
-  for (const evidence of snapshot.evidence.slice().reverse()) {
-    if (evidence.taskId !== taskId || evidence.kind !== 'tool') continue;
-    try {
-      const detail = JSON.parse(evidence.detail);
-      if (
-        detail?.name !== 'render_source' ||
-        typeof detail.args?.output !== 'string' ||
-        relative(workPath, resolve(workPath, detail.args.output)).replaceAll('\\', '/') !==
-          outputPath
-      )
-        continue;
-      attempted = true;
-      if (evidence.status === 'passed' && detail.renderedOutput?.path === outputPath)
-        return detail.renderedOutput;
-    } catch {
-      // Older tool evidence may contain only free text.
-    }
-  }
-  return attempted ? null : undefined;
-}
-function pendingTaskRequest(snapshot: ProjectSnapshot, taskId: string) {
-  const requests = snapshot.requests.filter((r) => r.taskId === taskId && r.status === 'open');
-  return requests.find((r) => r.kind === 'approval') ?? requests[0];
-}
-function waitForTaskRequests(snapshot: ProjectSnapshot, task: Task): boolean {
-  const request = pendingTaskRequest(snapshot, task.id);
-  if (!request) return false;
-  task.status = request.kind === 'approval' ? 'waiting_approval' : 'waiting_input';
-  task.step = request.title;
-  return true;
-}
 class Runtime implements RuntimeService {
   private waitingForAgent = new Set<string>();
   private store: RuntimeStore;
   private ownership: RuntimeOwnership;
   private dailyNews: DailyNewsScheduler;
   private listeners = new Set<(snapshot: ProjectSnapshot) => void>();
-  private running = new Map<
-    string,
-    {
-      commissionId: string;
-      controller: AbortController;
-      promise: Promise<void>;
-    }
-  >();
+  private running = new Map<string, RunningEntry>();
   private planning = new Set<string>();
   private writebacks: SafeApplyService;
   private gitDeliveries: GitDeliveryService;
@@ -487,18 +225,20 @@ class Runtime implements RuntimeService {
   private closing = false;
   private closed = false;
   private dialogueShutdown = new AbortController();
-  private activeSince = new Map<string, number>();
-  private activeMeta = new Map<string, { activeMs: number; maxMinutes: number }>();
   private lastApiKey = '';
   private githubSkillClient: GitHubSkillClient;
-  private budgetTimer: ReturnType<typeof setInterval>;
+  private clock: RuntimeBudgetClock;
+  private ctx: RuntimeContext;
   constructor(private options: RuntimeOptions) {
     this.ownership = new RuntimeOwnership(options.dataRoot);
     let store: RuntimeStore | undefined;
     try {
       this.store = store = new RuntimeStore(options.dataRoot);
       this.store.beginRuntime();
-      this.recover();
+      recoverRuntimeState({
+        store: this.store,
+        event: (s, type, message, task, version) => this.event(s, type, message, task, version),
+      });
       this.gitDeliveries = new GitDeliveryService(options.dataRoot, {
         localRemoteRoot: options.gitDeliveryLocalRemoteRoot,
       });
@@ -509,8 +249,35 @@ class Runtime implements RuntimeService {
       });
       this.githubSkillClient = new GitHubSkillClient(options.githubSkillFetch);
       this.dailyNews = new DailyNewsScheduler(this.store, () => this.options.getCredentials());
-      this.budgetTimer = setInterval(() => this.checkpointBudgets(), 1000);
-      this.budgetTimer.unref();
+      this.clock = new RuntimeBudgetClock({
+        store: this.store,
+        running: this.running,
+        isClosing: () => this.closing,
+        isClosed: () => this.closed,
+        event: (s, type, message, task, version) => this.event(s, type, message, task, version),
+        emit: (s) => this.emit(s),
+      });
+      this.ctx = {
+        store: this.store,
+        options: this.options,
+        running: this.running,
+        planning: this.planning,
+        githubSkillClient: this.githubSkillClient,
+        event: (s, type, message, task, version) => this.event(s, type, message, task, version),
+        change: (id, type, message, mutate, metadata) =>
+          this.change(id, type, message, mutate, metadata),
+        emit: (s) => this.emit(s),
+        kick: (id) => this.kick(id),
+        safeError: (e, apiKey) => this.safeError(e, apiKey),
+        extraSecrets: (apiKey) => this.extraSecrets(apiKey),
+        rememberCredentials: (settings) => this.rememberCredentials(settings),
+        reserveStep: (id, callId, taskId) => this.clock.reserveStep(id, callId, taskId),
+        recordTokenUsage: (id, usage) => this.clock.addTokenUsage(id, usage),
+        syncClock: (s) => this.clock.syncClock(s),
+        settleTime: (s) => this.clock.settleTime(s),
+        requireReconciliation: (id, taskId, runId, name) =>
+          requireCallReconciliation(this.ctx, id, taskId, runId, name),
+      };
     } catch (error) {
       try {
         store?.close();
@@ -518,189 +285,6 @@ class Runtime implements RuntimeService {
         this.ownership.release();
       }
       throw error;
-    }
-  }
-  private recover(): void {
-    const unknown = this.store.unknownCalls();
-    for (const snapshot of this.store.projects()) {
-      if (!snapshot.agents?.length) {
-        snapshot.agents = structuredClone(agents);
-        this.store.transaction(() => this.store.save(snapshot));
-      }
-      const calls = unknown.filter((call) => call.projectId === snapshot.commission.id);
-      const uncertain = calls.filter(
-        (call) => !safelyInterruptibleCalls.has(call.request.kind ?? ''),
-      );
-      if (['accepted', 'cancelled', 'failed'].includes(snapshot.commission.status)) {
-        const runningCalls = calls.filter((call) => call.state === 'running');
-        if (runningCalls.length) {
-          this.store.transaction(() => {
-            for (const call of runningCalls) {
-              this.store.interruptCall(
-                call.id,
-                safelyInterruptibleCalls.has(call.request.kind ?? '')
-                  ? 'interrupted'
-                  : 'outcome_unknown',
-              );
-            }
-          });
-        }
-        continue;
-      }
-      if (
-        ['active', 'cancelling'].includes(snapshot.commission.status) ||
-        calls.length ||
-        snapshot.tasks.some((t) => t.status === 'running')
-      ) {
-        snapshot.commission.status = 'paused';
-        snapshot.commission.summary =
-          'Runtime restarted. Saved actions are available; inspect any unknown outcomes before resuming.';
-        let changed = calls.some(
-          (call) =>
-            call.state === 'running' || safelyInterruptibleCalls.has(call.request.kind ?? ''),
-        );
-        for (const task of snapshot.tasks) {
-          const taskCalls = calls.filter((call) => call.taskId === task.id);
-          const unresolved = uncertain.filter((call) => call.taskId === task.id);
-          const legacyUnknown =
-            task.status === 'running' &&
-            !taskCalls.length &&
-            !this.store.recentTaskCalls(snapshot.commission.id, task.id).length &&
-            !this.store.taskGitHubSkillCalls(snapshot.commission.id, task.id).length;
-          if (unresolved.length || legacyUnknown) {
-            if (task.status !== 'waiting_approval' || task.error !== 'outcome_unknown')
-              changed = true;
-            task.status = 'waiting_approval';
-            task.error = 'outcome_unknown';
-            task.step = 'Inspect previous tool output before resuming';
-            if (
-              !snapshot.requests.some(
-                (r) => r.taskId === task.id && r.status === 'open' && r.title === interruptedTitle,
-              )
-            ) {
-              changed = true;
-              snapshot.requests.push({
-                id: randomUUID(),
-                commissionId: snapshot.commission.id,
-                taskId: task.id,
-                kind: 'approval',
-                title: 'Inspect interrupted task',
-                detail: `Previous execution outcome is unknown. Inspect calls ${unresolved.map((call) => `${call.id} (${call.request.name ?? 'unknown tool'})`).join(', ') || 'without a saved receipt'}, processes and files. Describe the observed state before approving continuation; old calls will not be replayed.`,
-                status: 'open',
-                createdAt: now(),
-              });
-            }
-          } else if (task.status === 'running') {
-            changed = true;
-            task.status = 'queued';
-            delete task.error;
-            task.step = 'Ready to continue from saved actions';
-            waitForTaskRequests(snapshot, task);
-          }
-        }
-        for (const call of uncertain.filter(
-          (call) => !snapshot.tasks.some((task) => task.id === call.taskId),
-        )) {
-          if (
-            !snapshot.requests.some(
-              (r) =>
-                r.status === 'open' && r.title === interruptedTitle && r.taskId === call.taskId,
-            )
-          ) {
-            changed = true;
-            snapshot.requests.push({
-              id: randomUUID(),
-              commissionId: snapshot.commission.id,
-              taskId: call.taskId,
-              kind: 'approval',
-              title: interruptedTitle,
-              detail: `Inspect interrupted call ${call.id} before continuing.`,
-              status: 'open',
-              createdAt: now(),
-            });
-          }
-        }
-        const original = this.store.get(snapshot.commission.id);
-        if (!changed && original.commission.status === 'paused') continue;
-        this.event(
-          snapshot,
-          'recovery',
-          'Paused after restart; no interrupted tool call was replayed',
-        );
-        this.store.transaction(() => {
-          this.store.save(snapshot);
-          for (const call of calls) {
-            if (safelyInterruptibleCalls.has(call.request.kind ?? ''))
-              this.store.interruptCall(call.id, 'interrupted');
-            else if (call.state === 'running') this.store.interruptCall(call.id, 'outcome_unknown');
-          }
-        });
-      }
-    }
-  }
-  private elapsed(s: ProjectSnapshot): number {
-    const since = this.activeSince.get(s.commission.id);
-    return (
-      (s.commission.activeMilliseconds ?? 0) +
-      (since === undefined ? 0 : Math.max(0, Date.now() - since))
-    );
-  }
-  private settleTime(s: ProjectSnapshot): void {
-    s.commission.activeMilliseconds = this.elapsed(s);
-    if (this.activeSince.has(s.commission.id)) this.activeSince.set(s.commission.id, Date.now());
-  }
-  private syncClock(s: ProjectSnapshot): void {
-    if (s.commission.status !== 'active') {
-      this.activeSince.delete(s.commission.id);
-      this.activeMeta.delete(s.commission.id);
-    } else {
-      this.activeMeta.set(s.commission.id, {
-        activeMs: s.commission.activeMilliseconds ?? 0,
-        maxMinutes: s.commission.budget.maxMinutes,
-      });
-      if (!this.activeSince.has(s.commission.id)) this.activeSince.set(s.commission.id, Date.now());
-    }
-  }
-  private markBudgetPaused(s: ProjectSnapshot): void {
-    s.commission.status = 'paused';
-    s.commission.summary = 'Budget reached; adjust the total limits before continuing';
-    this.event(s, 'budget_paused', 'Budget reached; no new model turns will start');
-  }
-  private checkpointBudgets(): void {
-    if (this.closing || this.closed) return;
-    for (const id of [...this.activeSince.keys()]) {
-      const since = this.activeSince.get(id);
-      const meta = this.activeMeta.get(id);
-      if (since === undefined || !meta) continue;
-      const nowMs = Date.now();
-      const elapsed = meta.activeMs + Math.max(0, nowMs - since);
-      const expired =
-        elapsed >= meta.maxMinutes * 60000 &&
-        ![...this.running.values()].some((run) => run.commissionId === id);
-      if (expired) {
-        let paused = false;
-        const s = this.store.transaction(() => {
-          const s = this.store.get(id);
-          this.settleTime(s);
-          // Step limits are checked at request boundaries; a reserved final turn may finish.
-          if (
-            s.commission.status === 'active' &&
-            s.commission.activeMilliseconds! >= s.commission.budget.maxMinutes * 60000 &&
-            ![...this.running.values()].some((run) => run.commissionId === id)
-          ) {
-            this.markBudgetPaused(s);
-            paused = true;
-          }
-          this.store.save(s);
-          return s;
-        });
-        this.syncClock(s);
-        if (paused) this.emit(s);
-      } else if (elapsed > meta.activeMs) {
-        this.store.updateActiveMs(id, elapsed);
-        this.activeSince.set(id, nowMs);
-        this.activeMeta.set(id, { ...meta, activeMs: elapsed });
-      }
     }
   }
   private rememberCredentials(settings: { apiKey?: string } | null | undefined): void {
@@ -711,49 +295,6 @@ class Runtime implements RuntimeService {
       (value): value is string => typeof value === 'string' && value.length >= 8,
     );
     return secrets.length ? [...new Set(secrets)] : undefined;
-  }
-  private recordTokenUsage(id: string, usage: TokenUsage | undefined): void {
-    if (!usage || this.closed) return;
-    const s = this.store.transaction(() => {
-      const s = this.store.get(id);
-      const prev = s.commission.tokenUsage;
-      const cached =
-        prev?.cachedTokens !== undefined || usage.cachedTokens !== undefined
-          ? (prev?.cachedTokens ?? 0) + (usage.cachedTokens ?? 0)
-          : undefined;
-      s.commission.tokenUsage = {
-        inputTokens: (prev?.inputTokens ?? 0) + usage.inputTokens,
-        outputTokens: (prev?.outputTokens ?? 0) + usage.outputTokens,
-        ...(cached !== undefined ? { cachedTokens: cached } : {}),
-      };
-      this.store.save(s);
-      return s;
-    });
-    this.emit(s);
-  }
-  private reserveStep(id: string, callId: string, taskId?: string): boolean {
-    let reserved = false;
-    const s = this.store.transaction(() => {
-      const s = this.store.get(id);
-      this.settleTime(s);
-      if (s.commission.status === 'active') {
-        if (!budgetExhausted(s.commission)) {
-          this.store.startCall(callId, id, taskId, { kind: taskId ? 'model' : 'plan' });
-          s.commission.stepsUsed++;
-          this.event(
-            s,
-            'model_step',
-            taskId ? 'Agent requested next action' : 'Requested a project plan',
-          );
-          reserved = true;
-        }
-      }
-      this.store.save(s);
-      return s;
-    });
-    this.syncClock(s);
-    this.emit(s);
-    return reserved;
   }
   private event(
     s: ProjectSnapshot,
@@ -797,7 +338,7 @@ class Runtime implements RuntimeService {
   ): ProjectSnapshot {
     const s = this.store.transaction(() => {
       const s = this.store.get(id);
-      this.settleTime(s);
+      this.clock.settleTime(s);
       mutate(s);
       this.event(
         s,
@@ -809,7 +350,7 @@ class Runtime implements RuntimeService {
       this.store.save(s);
       return s;
     });
-    this.syncClock(s);
+    this.clock.syncClock(s);
     this.emit(s);
     return s;
   }
@@ -1121,14 +662,14 @@ class Runtime implements RuntimeService {
       this.store.save(snapshot);
       this.store.addReceipt(input.requestId, payload, answer);
     });
-    this.syncClock(snapshot);
+    this.clock.syncClock(snapshot);
     this.emit(snapshot);
     this.kick(id);
     return answer;
   }
   async snapshot(id: string): Promise<ProjectSnapshot> {
     const s = this.store.get(id);
-    if (this.activeSince.has(id)) s.commission.activeMilliseconds = this.elapsed(s);
+    if (this.clock.hasActive(id)) s.commission.activeMilliseconds = this.clock.elapsed(s);
     const operations = this.writebacks.list(s.workspace.id);
     if (operations.length) s.applyOperations = operations;
     return s;
@@ -1202,7 +743,7 @@ class Runtime implements RuntimeService {
           'Review and approve the proposed plan before continuing',
           'approval_required',
         );
-      if (budgetExhausted(current.commission, this.elapsed(current)))
+      if (budgetExhausted(current.commission, this.clock.elapsed(current)))
         return result(false, '预算已用尽，请先调整总额度再继续', 'budget_exhausted');
       if (current.commission.status === 'cancelling')
         return result(false, 'Wait for cancellation to finish', 'task_running');
@@ -1506,7 +1047,7 @@ class Runtime implements RuntimeService {
       return success;
     });
     if (committed) {
-      this.syncClock(committed);
+      this.clock.syncClock(committed);
       this.emit(committed);
       this.kick(input.commissionId);
     }
@@ -1564,7 +1105,7 @@ class Runtime implements RuntimeService {
         'The producing task must finish publishing before rework',
         'invalid_artifact',
       );
-    if (budgetExhausted(s.commission, this.elapsed(s)))
+    if (budgetExhausted(s.commission, this.clock.elapsed(s)))
       return result(
         false,
         'Increase the step or time budget before requesting rework',
@@ -1793,7 +1334,7 @@ class Runtime implements RuntimeService {
         );
         return;
       }
-      if (budgetExhausted(s.commission, this.elapsed(s))) {
+      if (budgetExhausted(s.commission, this.clock.elapsed(s))) {
         // Let already reserved work persist its outputs before pausing at the boundary.
         if ([...this.running.values()].some((r) => r.commissionId === id)) return;
         this.change(id, 'budget_paused', 'Step or time budget reached', (s) => {
@@ -1849,145 +1390,7 @@ class Runtime implements RuntimeService {
   }
   private startPlan(id: string): void {
     this.planning.add(id);
-    this.launch(`plan:${id}`, id, async (signal) => {
-      try {
-        const settings = await this.options.getCredentials();
-        this.rememberCredentials(settings);
-        if (!settings) {
-          this.change(
-            id,
-            'provider_required',
-            'Provider credentials are required to plan real work',
-            (s) => {
-              s.commission.status = 'paused';
-              s.commission.summary = 'Configure a model provider and resume';
-            },
-          );
-          return;
-        }
-        const s = this.store.get(id);
-        const planTool = createPlanTool(s.agents);
-        const messages: Message[] = [
-          {
-            role: 'system',
-            content:
-              'You plan real project work, never a fixed demonstration. You must call propose_plan, not write a prose plan. Produce a DAG of 2+ tasks using the commission agents. Match any partners and roles named in the goal to their entries in agents and assign each task by its stable agentId. Task kind must be investigate, implement, review, or integrate; author is a role, not a task kind. Every author, including investigate, must publish actual files and have a different reviewer DIRECTLY depending on that author and covering its criteria. Transitive dependency alone does not review preparatory outputs. Review tasks are read-only and finish with submit_review; never assign them report-file creation. Review dependencies use artifact_available. An author can consume a predecessor via artifact_available, or via task_passed after a separate earlier review; do not create a review-wait deadlock. Use only registered capabilities. Write reviewable Markdown, CSV or TSV sources for document and data work when appropriate. For a requested native document, publish the source first, then render the published source with render_source and publish the native output. This can be one author task, or a downstream renderer task with the published source as a dependency. Review both files. If only the source is requested, publish the source. Keep the graph as small as the goal permits. Parallel author tasks must own disjoint output paths; specify each task scope clearly.' +
-              (canSearchWeb(s.commission.scope)
-                ? ' For a goal that requests online research, assign the sourced report to an investigate task. Its author uses web_search to find leads and web_read on original pages, publishes the findings with source receipts, and has an independent reviewer compare the report with those original pages. Use other task kinds for work that does not require online research.'
-                : '') +
-              ' The partner skill catalog contains descriptive labels. Partners with public GitHub skill discovery may look for popular active public repositories. Selected discovery uses only configured repositories. When a task needs both an external GitHub skill and an authorized process, assign the skill-guided source work and trusted process execution to separate tasks.',
-          },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              goal: s.commission.goal,
-              agents: s.agents.map((agent) => ({
-                ...plannerPartner(agent),
-                githubSkillDiscovery: githubSkillAuthorization(agent, s.commission.scope)?.mode,
-              })),
-              criteria: s.commission.criteria,
-              tools: this.options.executor
-                .definitions()
-                .filter((d) => grantedTool(d, s.commission.scope)),
-              environment: executionEnvironment(
-                s.commission.scope,
-                s.commission.gitDeliveryRequested,
-              ),
-              capabilities: await this.options.executor.capabilities(),
-              workspace: s.workspace,
-              budget: s.commission.budget,
-            }),
-          },
-        ];
-        let plan: ReturnType<typeof validatePlan> | undefined;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          signal.throwIfAborted();
-          const runId = randomUUID();
-          if (!this.reserveStep(id, runId)) return;
-          let response;
-          try {
-            response = await complete(settings, messages, [planTool], signal);
-            this.recordTokenUsage(id, response.usage);
-          } catch (error) {
-            this.store.endCall(runId, { ok: false, error: this.safeError(error, settings.apiKey) });
-            throw error;
-          }
-          try {
-            signal.throwIfAborted();
-            const proposal = response.calls.find((call) => call.name === 'propose_plan');
-            if (!proposal) throw new Error('Provider did not return a structured plan');
-            validateArguments(proposal.args, planTool.parameters);
-            plan = validatePlan(proposal.args.tasks, s.commission.criteria, s.agents);
-            this.store.endCall(runId, { ok: true });
-            break;
-          } catch (error) {
-            const detail = this.safeError(error);
-            this.store.endCall(runId, { ok: false, error: detail });
-            if (signal.aborted || attempt === 2) throw error;
-            this.change(id, 'plan_rejected', `Plan needs correction: ${detail}`, () => {});
-            messages.push({
-              role: 'assistant',
-              content: response.text,
-              calls: response.calls,
-              native: response.native,
-            });
-            for (const call of response.calls)
-              messages.push({
-                role: 'tool',
-                callId: call.id,
-                name: call.name,
-                content: JSON.stringify({ ok: false, error: detail }),
-              });
-            messages.push({
-              role: 'user',
-              content: `The plan was rejected: ${detail}. Correct it and call propose_plan with supported task kinds, known criterion IDs, and separate authors/reviewers. Do not execute project tools or reply with a prose plan.`,
-            });
-          }
-        }
-        if (!plan) throw new Error('Provider did not return a valid plan');
-        const ids = new Map(plan.map((p) => [p.key, randomUUID()]));
-        this.change(id, 'plan_created', 'Model generated a validated task graph', (s) => {
-          const time = now();
-          s.tasks.push(
-            ...plan.map((p) => ({
-              id: ids.get(p.key)!,
-              commissionId: id,
-              agentId: p.agentId,
-              title: p.title,
-              description: p.description,
-              kind: p.kind,
-              status: 'queued' as const,
-              dependencies: p.dependencies.map((k) => ids.get(k)!),
-              dependencyKinds: Object.fromEntries(
-                Object.entries(p.dependencyKinds ?? {}).map(([k, v]) => [ids.get(k)!, v]),
-              ),
-              criterionIds: p.criterionIds,
-              inputVersions: [],
-              outputArtifactIds: [],
-              step: 'Queued',
-              attempts: 0,
-              createdAt: time,
-              updatedAt: time,
-            })),
-          );
-          s.commission.summary = 'Plan ready';
-          if (s.commission.planningMode === 'review_first') {
-            s.commission.status = 'paused';
-            s.requests.push({
-              id: randomUUID(),
-              commissionId: id,
-              kind: 'approval',
-              title: 'Review proposed plan',
-              detail: 'Review the generated task graph before execution.',
-              status: 'open',
-              createdAt: time,
-            });
-          }
-        });
-      } finally {
-        this.planning.delete(id);
-      }
-    });
+    this.launch(`plan:${id}`, id, (signal) => runCommissionPlanner(this.ctx, id, signal));
   }
   private startTask(id: string, taskId: string, agentId: string): void {
     this.change(
@@ -2235,7 +1638,7 @@ class Runtime implements RuntimeService {
       if (!settings) throw new Error('Provider is not configured');
       const callId = randomUUID();
       signal.throwIfAborted();
-      if (!this.reserveStep(id, callId, taskId)) return;
+      if (!this.clock.reserveStep(id, callId, taskId)) return;
       compactMessagesForContext(messages);
       let response;
       try {
@@ -2243,7 +1646,7 @@ class Runtime implements RuntimeService {
         this.store.endCall(callId, {
           ok: true,
         });
-        this.recordTokenUsage(id, response.usage);
+        this.clock.addTokenUsage(id, response.usage);
       } catch (e) {
         this.store.endCall(callId, {
           ok: false,
@@ -2282,7 +1685,7 @@ class Runtime implements RuntimeService {
           if (!definition) throw new Error('Unregistered tool');
           validateArguments(call.args, definition.parameters);
           if (skillTools.some((tool) => tool.name === call.name)) {
-            const outcome = await this.githubSkillTool(id, taskId, call, signal);
+            const outcome = await executeGithubSkillTool(this.ctx, id, taskId, call, signal);
             output = outcome;
             if ('skill' in outcome && outcome.skill) {
               appliedSkills.push(outcome.skill);
@@ -2297,7 +1700,7 @@ class Runtime implements RuntimeService {
               revision: s.commission.revision,
             });
             try {
-              output = await this.runtimeTool(id, taskId, workPath, call);
+              output = await executeRuntimeTool(this.ctx, id, taskId, workPath, call);
               this.store.endCall(runId, redactValue(output, this.extraSecrets()));
             } catch (error) {
               this.store.endCall(runId, {
@@ -2306,7 +1709,7 @@ class Runtime implements RuntimeService {
                 output: this.safeError(error),
               });
               if (error instanceof OutcomeUnknownError)
-                this.requireReconciliation(id, taskId, runId, call.name);
+                requireCallReconciliation(this.ctx, id, taskId, runId, call.name);
               throw error;
             }
           } else {
@@ -2316,7 +1719,8 @@ class Runtime implements RuntimeService {
               !approvedSourceUrls.has(String(call.args.url))
             )
               throw new Error('Only pinned source URLs can be read after GitHub skill activation');
-            output = await this.executorTool(
+            output = await executeExecutorTool(
+              this.ctx,
               id,
               taskId,
               workPath,
@@ -2343,921 +1747,10 @@ class Runtime implements RuntimeService {
     }
     signal.throwIfAborted();
   }
-  private async githubSkillTool(id: string, taskId: string, call: Call, signal: AbortSignal) {
-    const snapshot = this.store.get(id);
-    const task = snapshot.tasks.find((task) => task.id === taskId)!;
-    const agent = snapshot.agents.find((agent) => agent.id === task.agentId);
-    const authorization = githubSkillAuthorization(agent, snapshot.commission.scope);
-    if (!authorization) throw new Error('GitHub skill discovery is disabled for this task');
-
-    const calls = this.store.taskGitHubSkillCalls(id, taskId);
-    const findingRepositories = call.name === githubSkillFindRepositories;
-    const searched = call.name === githubSkillSearch;
-    if (findingRepositories && authorization.mode !== 'public')
-      throw new Error('This task can only inspect configured GitHub skill repositories');
-    const attempts = calls.filter((receipt) => receipt.request.name === call.name).length;
-    const limit = findingRepositories
-      ? maxGitHubSkillRepositorySearches
-      : searched
-        ? maxGitHubSkillSearches
-        : maxGitHubSkillAcquisitions;
-    if (attempts >= limit) throw new Error('GitHub skill task limit reached');
-
-    const { repository, query, candidateId } = call.args;
-    const topics = findingRepositories
-      ? validateGitHubSkillRepositoryTopics(call.args.keywords)
-      : undefined;
-    const candidate =
-      searched || findingRepositories ? undefined : searchedGitHubCandidate(calls, candidateId);
-    if (
-      searched &&
-      (!githubSkillRepositoryAuthorized(authorization, repository, calls) ||
-        typeof query !== 'string' ||
-        !query.trim() ||
-        query.length > 120)
-    )
-      throw new Error(
-        'Search a configured or same-task discovered GitHub repository with a short nonempty query',
-      );
-    if (
-      !searched &&
-      !findingRepositories &&
-      (!candidate || !githubSkillRepositoryAuthorized(authorization, candidate.repository, calls))
-    )
-      throw new Error('Select a candidate returned to this task from an approved repository');
-    if (candidate) {
-      const active = activeGitHubSkills(calls);
-      if (
-        active.some(
-          (skill) =>
-            skill.repository.toLowerCase() === candidate.repository.toLowerCase() &&
-            skill.path === candidate.path,
-        )
-      )
-        throw new Error('This GitHub skill path is already pinned for the task');
-      if (active.length >= maxActiveGitHubSkills)
-        throw new Error('GitHub skill activation limit reached');
-      if (
-        candidate.size + active.reduce((sum, skill) => sum + skill.size, 0) >
-        maxActiveGitHubSkillBytes
-      )
-        throw new Error('GitHub skill total active content limit reached');
-    }
-
-    const runId = randomUUID();
-    const client = this.githubSkillClient;
-    this.store.startCall(runId, id, taskId, {
-      kind: githubSkillCallKind,
-      name: call.name,
-      args: searched ? { repository } : candidate ? { candidateId } : undefined,
-      revision: snapshot.commission.revision,
-    });
-    try {
-      if (topics) {
-        const found = await client.findRepositories(topics, signal);
-        signal.throwIfAborted();
-        const outcome = {
-          ok: true,
-          ...found,
-          ...(!found.repositories.length && {
-            hint: 'No popular public skill repositories matched. Try a broader topic such as agent-skills.',
-          }),
-        };
-        this.store.endCall(runId, outcome);
-        return outcome;
-      }
-      if (!candidate) {
-        const candidates = await client.search(repository as string, query as string, signal);
-        signal.throwIfAborted();
-        const outcome = {
-          ok: true,
-          candidates,
-          ...(!candidates.length && {
-            hint: 'No skill paths matched. Try a short English path keyword such as pptx.',
-          }),
-        };
-        this.store.endCall(runId, outcome);
-        return outcome;
-      }
-      const skill = await client.acquire(candidate, signal);
-      signal.throwIfAborted();
-      const evidenceId = randomUUID();
-      const outcome = { ok: true, skill, evidenceId };
-      const summary = `Activated GitHub skill ${skill.repository}/${skill.path} at ${skill.commit}`;
-      this.change(
-        id,
-        'github_skill_activated',
-        summary,
-        (s) => {
-          this.store.endCall(runId, outcome);
-          const targetTask = s.tasks.find((t) => t.id === taskId);
-          if (targetTask) targetTask.externalSkillTainted = true;
-          s.evidence.push({
-            id: evidenceId,
-            kind: 'note',
-            summary,
-            detail: JSON.stringify({ runId, name: call.name, source: candidate }),
-            status: 'passed',
-            taskId,
-            artifactVersionIds: [],
-            createdAt: now(),
-          });
-        },
-        { taskId },
-      );
-      return outcome;
-    } catch (error) {
-      this.store.endCall(runId, {
-        ok: false,
-        code: signal.aborted ? 'interrupted' : 'github_skill_error',
-        output: this.safeError(error),
-      });
-      throw error;
-    }
-  }
-  private async executorTool(
-    id: string,
-    taskId: string,
-    workPath: string,
-    call: Call,
-    signal: AbortSignal,
-    pinnedWebReadUrls?: ReadonlySet<string>,
-  ): Promise<unknown> {
-    const s = this.store.get(id),
-      task = s.tasks.find((t) => t.id === taskId)!,
-      runId = randomUUID();
-    const definition = this.options.executor.definitions().find((d) => d.name === call.name);
-    if (task.kind === 'review' && definition?.effect === 'write')
-      throw new Error(
-        'Review workspaces are read-only; author changes require a separate rework task',
-      );
-    const source = call.args.path ?? call.args.source;
-    const render = call.name === 'render_source';
-    const inputs = s.artifacts.filter((a) => task.inputVersions.includes(a.versionId));
-    const pinned =
-      task.kind === 'review'
-        ? inputs
-        : render && typeof source === 'string'
-          ? s.artifacts.filter(
-              (a) =>
-                a.validity === 'current' &&
-                (a.taskId === taskId || task.inputVersions.includes(a.versionId)) &&
-                resolve(workPath, source) === resolve(workPath, a.relativePath),
-            )
-          : [];
-    const before = await this.pinnedHashes(workPath, pinned);
-    const persistedArgs = redactValue(call.args, this.extraSecrets());
-    this.store.startCall(runId, id, taskId, {
-      kind: 'tool',
-      name: call.name,
-      args: persistedArgs,
-      revision: s.commission.revision,
-    });
-    this.change(
-      id,
-      'tool_started',
-      `Calling ${call.name}`,
-      (s) => {
-        s.tasks.find((t) => t.id === taskId)!.step = call.name;
-      },
-      { taskId },
-    );
-    let output;
-    try {
-      output =
-        render && pinned.length !== 1
-          ? {
-              ok: false,
-              code: 'RENDER_SOURCE_NOT_PINNED',
-              output:
-                'Publish the source with submit_artifact or use a published source pinned from a dependency, then retry rendering',
-            }
-          : pinned.some((a) => before[a.versionId] !== a.sha256)
-            ? {
-                ok: false,
-                code: render ? 'RENDER_SOURCE_CHANGED' : 'REVIEW_INPUT_CHANGED',
-                output: render
-                  ? 'Use the published source bytes, or publish the edited source before rendering'
-                  : 'Pinned artifact bytes changed before tool execution',
-              }
-            : await this.options.executor.execute(call.name, call.args, {
-                commissionId: id,
-                taskId,
-                runId,
-                workPath,
-                scope: {
-                  ...s.commission.scope,
-                  writeRoots: [workPath],
-                },
-                pinnedWebReadUrls,
-                signal,
-              });
-    } catch (e) {
-      output = {
-        ok: false,
-        code: definition?.effect === 'read' ? 'tool_error' : 'OUTCOME_UNKNOWN',
-        output: this.safeError(e),
-      };
-    }
-    const unknown =
-      output.code === 'OUTCOME_UNKNOWN' || output.metadata?.stopStatus === 'outcome_unknown';
-    const after = await this.pinnedHashes(workPath, pinned);
-    const matching = pinned.filter(
-      (a) => before[a.versionId] === a.sha256 && after[a.versionId] === a.sha256,
-    );
-    if (!unknown && pinned.some((a) => !matching.some((m) => m.versionId === a.versionId)))
-      output = {
-        ...output,
-        ok: false,
-        code: render ? 'RENDER_SOURCE_CHANGED' : 'REVIEW_INPUT_CHANGED',
-        output: 'Pinned artifact bytes changed during tool execution',
-      };
-    let renderedOutput: RenderedOutput | undefined;
-    if (render && output.ok) {
-      const target = call.args.output;
-      const sha256 = output.metadata?.outputSha256;
-      const renderedSource = matching[0];
-      if (
-        renderedSource &&
-        renderedSource.sha256 === output.metadata?.sourceSha256 &&
-        typeof target === 'string' &&
-        typeof sha256 === 'string' &&
-        /^[a-f0-9]{64}$/.test(sha256)
-      ) {
-        renderedOutput = {
-          path: relative(workPath, resolve(workPath, target)).replaceAll('\\', '/'),
-          sha256,
-          sourceVersionId: renderedSource.versionId,
-        };
-      } else {
-        output = {
-          ...output,
-          ok: false,
-          code: 'RENDER_PROVENANCE_MISMATCH',
-          output: 'Could not bind the generated file to the exact published source version',
-        };
-      }
-    }
-    const qualifying = artifactInspectionTools.has(call.name);
-    const consumed =
-      output.ok && qualifying && typeof source === 'string'
-        ? matching.filter((a) => resolve(workPath, source) === resolve(workPath, a.relativePath))
-        : [];
-    const evidenceId = randomUUID();
-    const persistedOutput = redactValue(output, this.extraSecrets());
-    if (
-      call.name === 'web_read' &&
-      typeof output.metadata?.url === 'string' &&
-      persistedOutput.metadata &&
-      persistedOutput.metadata.url !== output.metadata.url
-    ) {
-      delete persistedOutput.metadata.url;
-    }
-    this.change(
-      id,
-      'tool_finished',
-      `${call.name}: ${output.ok ? 'returned successfully' : 'failed'}`,
-      (s) => {
-        this.store.endCall(runId, {
-          ...persistedOutput,
-          evidenceId,
-          inputVersionIds: task.inputVersions,
-        });
-        s.evidence.push({
-          id: evidenceId,
-          kind: 'tool',
-          summary: `${call.name}: ${output.ok ? 'success' : 'failure'}`,
-          detail: JSON.stringify({
-            runId,
-            name: call.name,
-            args: persistedArgs,
-            result: persistedOutput,
-            verifiedInputs: consumed.map((a) => ({ versionId: a.versionId, sha256: a.sha256 })),
-            ...(call.name === 'web_read' && { inputVersionIds: task.inputVersions }),
-            renderedOutput,
-          }),
-          status: unknown ? 'not_run' : output.ok ? 'passed' : 'failed',
-          taskId,
-          artifactVersionIds:
-            task.kind === 'review' ? consumed.map((a) => a.versionId) : task.inputVersions,
-          createdAt: now(),
-        });
-      },
-      { taskId },
-    );
-    if (unknown) {
-      this.requireReconciliation(id, taskId, runId, call.name);
-    }
-    signal.throwIfAborted();
-    return {
-      ...output,
-      evidenceId,
-      inputVersionIds: task.inputVersions,
-    };
-  }
-  private requireReconciliation(id: string, taskId: string, runId: string, name: string): never {
-    this.change(
-      id,
-      'tool_outcome_unknown',
-      'Tool returned without confirmation that its external effects or process have stopped',
-      (s) => {
-        s.commission.status = 'paused';
-        s.commission.summary =
-          'A tool outcome is unknown. Inspect its process, files and logs before continuing or confirming cancellation.';
-        const t = s.tasks.find((t) => t.id === taskId)!;
-        t.status = 'waiting_approval';
-        t.error = 'outcome_unknown';
-        t.step = 'Outcome unknown; reconciliation required';
-        if (
-          !s.requests.some(
-            (r) => r.taskId === taskId && r.status === 'open' && r.title === interruptedTitle,
-          )
-        )
-          s.requests.push({
-            id: randomUUID(),
-            commissionId: id,
-            taskId,
-            kind: 'approval',
-            title: interruptedTitle,
-            detail: `Call ${runId} (${name}) could not confirm its outcome. Inspect the actual process, files and logs. Describe the observed state and approve only after reconciliation.`,
-            status: 'open',
-            createdAt: now(),
-          });
-      },
-      { taskId },
-    );
-    for (const run of this.running.values())
-      if (run.commissionId === id)
-        run.controller.abort(new OutcomeUnknownError('Tool outcome unknown'));
-    throw new OutcomeUnknownError('Tool outcome unknown');
-  }
-  private async pinnedHashes(
-    workPath: string,
-    artifacts: Artifact[],
-  ): Promise<Record<string, string>> {
-    const hashes: Record<string, string> = {};
-    for (const artifact of artifacts) {
-      try {
-        const path = resolve(workPath, artifact.relativePath);
-        await assertPlainPath(path);
-        const actual = await realpath(path),
-          base = await realpath(workPath),
-          rel = relative(base, actual);
-        if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
-        hashes[artifact.versionId] = hash(await readFile(actual));
-      } catch {
-        /* Missing or replaced inputs never qualify as verified. */
-      }
-    }
-    return hashes;
-  }
-  private async runtimeTool(
-    id: string,
-    taskId: string,
-    workPath: string,
-    call: Call,
-  ): Promise<unknown> {
-    const s = this.store.get(id),
-      task = s.tasks.find((t) => t.id === taskId)!,
-      a = call.args;
-    if (call.name === 'ask_input') {
-      const requestId = randomUUID();
-      this.change(
-        id,
-        'input_requested',
-        String(a.title),
-        (s) => {
-          s.requests.push({
-            id: requestId,
-            commissionId: id,
-            taskId,
-            kind: a.kind as 'input' | 'approval',
-            title: String(a.title),
-            detail: String(a.detail),
-            status: 'open',
-            createdAt: now(),
-          });
-          const t = s.tasks.find((t) => t.id === taskId)!;
-          t.status = a.kind === 'approval' ? 'waiting_approval' : 'waiting_input';
-          t.step = String(a.title);
-        },
-        {
-          taskId,
-        },
-      );
-      return {
-        ok: true,
-        requestId,
-      };
-    }
-    if (call.name === 'submit_artifact') {
-      if (task.kind === 'review') throw new Error('Review tasks cannot replace author artifacts');
-      const path = String(a.path);
-      const replacementPaths = task.artifactRework
-        ? directedReworkOutputs(s, task)
-        : previousTaskOutputs(s, task);
-      const relativePath = relative(workPath, resolve(workPath, path)).replaceAll('\\', '/');
-      const previousVersion = replacementPaths
-        .filter((a) => a.relativePath === relativePath)
-        .at(-1);
-      const relativePathKey = pathComparisonKey(relativePath);
-      const priorPublication = s.artifacts
-        .filter((a) => a.taskId === taskId && pathComparisonKey(a.relativePath) === relativePathKey)
-        .at(-1);
-      if ((task.artifactRework || replacementPaths.length) && !previousVersion)
-        throw new Error('Only the previous artifact output paths may be published during rework');
-      if (
-        task.replacesTaskId &&
-        s.artifacts.some(
-          (a) =>
-            a.validity === 'current' &&
-            a.taskId !== taskId &&
-            pathComparisonKey(a.relativePath) === pathComparisonKey(relativePath),
-        )
-      )
-        throw new Error('The output path belongs to a different current artifact');
-      const renderEvidence = renderedPublication(s, taskId, workPath, relativePath);
-      if (renderEvidence === null)
-        throw new Error(
-          'Render the deliverable successfully from the pinned source before publishing',
-        );
-      const renderedSource = renderEvidence
-        ? s.artifacts.find(
-            (a) => a.versionId === renderEvidence.sourceVersionId && a.validity === 'current',
-          )
-        : undefined;
-      if (
-        renderEvidence &&
-        (!renderedSource ||
-          (renderedSource.taskId !== taskId &&
-            !task.inputVersions.includes(renderedSource.versionId)))
-      )
-        throw new Error('Generated file changed since it was rendered from the pinned source');
-      const webSources = artifactWebSources(
-        (a.sourceEvidenceIds as string[] | undefined) ?? [],
-        taskId,
-        s.evidence,
-        s.commission.scope,
-        renderedSource?.webSources,
-      );
-      const missingSourceMessage =
-        'A research report requires at least one successful original-source web_read in sourceEvidenceIds';
-      if (
-        !webSources.length &&
-        ((priorPublication ?? previousVersion)?.webSources?.length ||
-          (task.kind === 'investigate' && canSearchWeb(s.commission.scope)))
-      )
-        throw new Error(missingSourceMessage);
-      if (task.replacesTaskId) await assertPlainPath(resolve(workPath, path));
-      const artifact = await publishArtifact(this.options.dataRoot, workPath, path, {
-        commissionId: id,
-        taskId,
-        name: task.artifactRework && previousVersion ? previousVersion.name : String(a.name),
-        mediaType:
-          task.artifactRework && previousVersion ? previousVersion.mediaType : String(a.mediaType),
-        inputVersions: task.inputVersions,
-      });
-      if (previousVersion && artifact.relativePath !== previousVersion.relativePath)
-        throw new Error('Published path differs from the requested replacement path');
-      if (
-        task.artifactRework &&
-        previousVersion?.versionId === task.artifactRework.versionId &&
-        artifact.sha256 === previousVersion.sha256
-      )
-        throw new Error('The requested replacement must change the previous artifact bytes');
-      if (renderEvidence && renderedSource) {
-        if (
-          renderEvidence.path !== artifact.relativePath ||
-          renderEvidence.sha256 !== artifact.sha256
-        )
-          throw new Error('Generated file changed since it was rendered from the pinned source');
-        artifact.renderedFromVersionId = renderedSource.versionId;
-        artifact.inputVersions = [
-          ...new Set([...artifact.inputVersions, renderedSource.versionId]),
-        ];
-      }
-      if (webSources.length) artifact.webSources = webSources;
-      this.change(
-        id,
-        'artifact_available',
-        `Published ${artifact.name}`,
-        (s) => {
-          if (
-            artifact.inputVersions.some(
-              (version) =>
-                !s.artifacts.some((a) => a.versionId === version && a.validity === 'current'),
-            )
-          )
-            throw new Error('Task input versions changed before publication');
-          if (
-            task.replacesTaskId &&
-            s.artifacts.some(
-              (a) =>
-                a.validity === 'current' &&
-                a.taskId !== taskId &&
-                pathComparisonKey(a.relativePath) === pathComparisonKey(artifact.relativePath),
-            )
-          )
-            throw new Error('The output path belongs to a different current artifact');
-          const versions = s.artifacts.filter(
-            (x) => x.taskId === taskId && x.relativePath === artifact.relativePath,
-          );
-          const parent = versions.at(-1) ?? previousVersion;
-          if (parent?.webSources?.length && !artifact.webSources?.length)
-            throw new Error(missingSourceMessage);
-          if (parent) artifact.previousVersionId = parent.versionId;
-          invalidateLineage(
-            s,
-            versions.filter((x) => x.validity === 'current').map((x) => x.versionId),
-          );
-          s.artifacts.push(artifact);
-          s.tasks.find((t) => t.id === taskId)!.outputArtifactIds.push(artifact.id);
-        },
-        {
-          taskId,
-          artifactVersionId: artifact.versionId,
-        },
-      );
-      return {
-        ok: true,
-        artifactId: artifact.id,
-        versionId: artifact.versionId,
-      };
-    }
-    if (call.name === 'complete_task') {
-      if (task.kind === 'review') throw new Error('Reviewer must submit_review');
-      if (!task.outputArtifactIds.length)
-        throw new Error('Publish actual deliverables before completion');
-      const published = s.artifacts.filter((a) => a.taskId === taskId && a.validity === 'current');
-      for (const artifact of published) {
-        if (hash(await readFile(resolve(workPath, artifact.relativePath))) !== artifact.sha256)
-          throw new Error(
-            'Task files changed after publication; publish the current bytes before integrating',
-          );
-      }
-      const changes = await previewTaskWorkspaceChanges(s.workspace, workPath);
-      if (task.artifactRework) {
-        const previous = directedReworkOutputs(s, task);
-        const target = previous.find((a) => a.versionId === task.artifactRework!.versionId)!;
-        const source = published.find((a) => a.relativePath === target.relativePath);
-        if (
-          !source ||
-          previous.some(
-            (expected) =>
-              expected.id !== target.id &&
-              !published.some(
-                (output) =>
-                  output.relativePath === expected.relativePath &&
-                  output.renderedFromVersionId === source.versionId,
-              ),
-          )
-        )
-          throw new Error(
-            'Publish the selected file and regenerate every listed output from its new version',
-          );
-        if (changes.some((change) => !previous.some((a) => a.relativePath === change.path)))
-          throw new Error('The replacement task may integrate only the listed artifact paths');
-      }
-      if (task.replacesTaskId && !task.artifactRework) {
-        const previous = previousTaskOutputs(s, task);
-        if (
-          previous.some((expected) => {
-            const output = published.find((a) => a.relativePath === expected.relativePath);
-            if (!output) return true;
-            if (!expected.renderedFromVersionId) return false;
-            const oldSource = s.artifacts.find(
-              (a) => a.versionId === expected.renderedFromVersionId,
-            );
-            const source = s.artifacts.find(
-              (a) => a.versionId === output.renderedFromVersionId && a.validity === 'current',
-            );
-            return !source || source.relativePath !== oldSource?.relativePath;
-          })
-        )
-          throw new Error(
-            'Republish every affected deliverable, regenerating native files from their current source',
-          );
-      }
-      for (const change of changes) {
-        if (change.action === 'delete')
-          throw new Error(
-            `Deletion requires reviewed deletion support and is currently blocked: ${change.path}`,
-          );
-        if (
-          !s.artifacts.some(
-            (a) =>
-              a.taskId === taskId &&
-              a.validity === 'current' &&
-              a.relativePath === change.path &&
-              a.sha256 === change.afterHash,
-          )
-        )
-          throw new Error(`Publish every changed file before integration: ${change.path}`);
-      }
-      let integration;
-      try {
-        // Validation above is effect-free. Integration may write several managed files;
-        // a thrown I/O error cannot establish which writes reached the filesystem.
-        integration = await integrateTaskWorkspace(s.workspace, workPath, changes);
-        if (integration.ok)
-          this.change(
-            id,
-            'task_completed',
-            String(a.summary),
-            (s) => {
-              const t = s.tasks.find((t) => t.id === taskId)!;
-              if (t.status !== 'running') return;
-              const versions = s.artifacts
-                .filter((a) => a.taskId === taskId && a.validity === 'current')
-                .map((a) => a.versionId);
-              const reviewed =
-                versions.length > 0 &&
-                versions.every((v) =>
-                  s.evidence.some(
-                    (e) =>
-                      e.kind === 'review' &&
-                      e.status === 'passed' &&
-                      e.artifactVersionIds.includes(v),
-                  ),
-                );
-              t.status =
-                s.tasks.some((r) => r.kind === 'review' && r.dependencies.includes(taskId)) &&
-                !reviewed
-                  ? 'awaiting_review'
-                  : 'passed';
-              t.step = String(a.summary);
-            },
-            { taskId },
-          );
-      } catch (error) {
-        throw new OutcomeUnknownError(
-          `Managed integration may be partial: ${this.safeError(error)}`,
-        );
-      }
-      if (!integration.ok)
-        throw new Error(`Integration conflicts: ${integration.conflicts.join(', ')}`);
-      this.kick(id);
-      return {
-        ok: true,
-      };
-    }
-    if (call.name === 'submit_review') return this.review(id, taskId, a);
-    throw new Error('Unregistered runtime tool');
-  }
-  private async review(
-    id: string,
-    taskId: string,
-    args: Record<string, unknown>,
-  ): Promise<unknown> {
-    const s = this.store.get(id),
-      task = s.tasks.find((t) => t.id === taskId)!;
-    if (task.kind !== 'review') throw new Error('Only review tasks can submit_review');
-    const versions = args.versionIds as string[],
-      evidenceIds = args.evidenceIds as string[];
-    const authors = s.tasks.filter((t) => task.dependencies.includes(t.id) && t.kind !== 'review');
-    if (authors.some((t) => t.agentId === task.agentId))
-      throw new Error('An author cannot review their own work');
-    const expected = s.artifacts
-      .filter((a) => authors.some((t) => t.id === a.taskId) && a.validity === 'current')
-      .map((a) => a.versionId);
-    let verdict = String(args.verdict);
-    const reviewArtifacts = s.artifacts.filter((a) => expected.includes(a.versionId));
-    const workPath = this.store.taskPath(taskId);
-    const decisionHashes = workPath ? await this.pinnedHashes(workPath, reviewArtifacts) : {};
-    const latest = this.store.get(id);
-    const latestTask = latest.tasks.find((t) => t.id === taskId);
-    const latestVersions = latest.artifacts
-      .filter((a) => a.validity === 'current' && latestTask?.dependencies.includes(a.taskId))
-      .map((a) => a.versionId);
-    const unchanged =
-      latest.commission.revision === s.commission.revision &&
-      latestTask?.status === 'running' &&
-      latestVersions.length === expected.length &&
-      latestVersions.every((v) => expected.includes(v)) &&
-      reviewArtifacts.every(
-        (a) =>
-          decisionHashes[a.versionId] === a.sha256 &&
-          latest.artifacts.some(
-            (b) => b.versionId === a.versionId && b.sha256 === a.sha256 && b.validity === 'current',
-          ),
-      );
-    const validEvidence =
-      evidenceIds.length > 0 &&
-      reviewArtifacts.every((artifact) =>
-        evidenceIds.some((id) =>
-          s.evidence.some((e) => {
-            if (
-              e.id !== id ||
-              e.taskId !== taskId ||
-              e.kind !== 'tool' ||
-              e.status !== 'passed' ||
-              !e.artifactVersionIds.includes(artifact.versionId)
-            )
-              return false;
-            const detail = JSON.parse(e.detail);
-            if (
-              !detail.verifiedInputs?.some(
-                (v: { versionId: string; sha256: string }) =>
-                  v.versionId === artifact.versionId && v.sha256 === artifact.sha256,
-              )
-            )
-              return false;
-            const path = detail.args.path ?? detail.args.source;
-            if (artifactInspectionTools.has(detail.name))
-              return (
-                typeof path === 'string' &&
-                path.replaceAll('\\', '/').replace(/^\.\//, '') === artifact.relativePath
-              );
-            return false;
-          }),
-        ),
-      );
-    const missingSources =
-      (verdict === 'pass' || verdict === 'unable_to_verify') &&
-      reviewArtifacts.some((artifact) => artifact.webSources?.length) &&
-      !hasReviewedWebSources(reviewArtifacts, evidenceIds, taskId, s.evidence, s.commission.scope);
-    if (verdict === 'pass' && missingSources && unchanged)
-      return {
-        ok: false,
-        code: 'WEB_SOURCE_REVIEW_REQUIRED',
-        output:
-          'Independently read each bound original URL with web_read and include the successful receipts with your file inspection in submit_review. If a source cannot be verified, submit unable_to_verify.',
-      };
-    const outOfScopeVersions = versions.filter((v) => !expected.includes(v));
-    const missingExpectedVersions = expected.filter((v) => !versions.includes(v));
-    if (
-      unchanged &&
-      expected.length > 0 &&
-      (outOfScopeVersions.length > 0 ||
-        (verdict === 'pass' && validEvidence && missingExpectedVersions.length > 0))
-    )
-      return {
-        ok: false,
-        code: 'REVIEW_VERSION_SCOPE_MISMATCH',
-        expectedVersionIds: expected,
-        output: `Submit review only for this task's pinned current input versions (${expected.join(', ')}). Remove unrelated versions and include every pinned input version.`,
-      };
-    const retryableSourceReview = verdict === 'unable_to_verify' && missingSources && unchanged;
-    if (
-      verdict === 'pass' &&
-      (!unchanged ||
-        !expected.length ||
-        expected.some((v) => !versions.includes(v)) ||
-        versions.some((v) => !expected.includes(v)) ||
-        !validEvidence)
-    )
-      verdict = 'unable_to_verify';
-    this.change(
-      id,
-      'review_submitted',
-      `${verdict}: ${String(args.summary)}`,
-      (s) => {
-        const t = s.tasks.find((t) => t.id === taskId)!;
-        s.evidence.push({
-          id: randomUUID(),
-          kind: 'review',
-          summary: String(args.summary),
-          detail: JSON.stringify({
-            verdict,
-            evidenceIds,
-            authorTaskIds: authors.map((t) => t.id),
-          }),
-          status:
-            verdict === 'pass' ? 'passed' : verdict === 'changes_requested' ? 'failed' : 'not_run',
-          taskId,
-          artifactVersionIds: expected,
-          createdAt: now(),
-        });
-        if (verdict === 'pass') {
-          t.status = 'passed';
-          t.step = 'Independent review passed';
-          for (const author of authors) {
-            const a = s.tasks.find((t) => t.id === author.id)!;
-            if (a.status === 'awaiting_review') a.status = 'passed';
-          }
-        } else if (verdict === 'changes_requested') {
-          const previous = s.events.filter((e) => e.type === 'rework_created').length;
-          if (previous >= s.commission.budget.maxRework) {
-            t.status = 'failed';
-            t.error = 'rework_budget_exhausted';
-            s.commission.status = 'paused';
-            s.commission.summary = 'Rework limit reached';
-            return;
-          }
-          const targetedAuthor = authors.length === 1 ? authors[0] : undefined;
-          if (targetedAuthor?.artifactRework) {
-            const previous = s.artifacts.find(
-              (a) => a.versionId === targetedAuthor.artifactRework!.versionId,
-            );
-            const target = s.artifacts.find(
-              (a) =>
-                a.taskId === targetedAuthor.id &&
-                a.validity === 'current' &&
-                a.relativePath === previous?.relativePath,
-            );
-            const schedule =
-              target &&
-              scheduleArtifactRework(
-                s,
-                target,
-                targetedAuthor,
-                t.agentId,
-                `${targetedAuthor.artifactRework.instruction}\nIndependent review feedback: ${String(args.summary)}`,
-                targetedAuthor.artifactRework.requestId,
-                now(),
-              );
-            if (target && schedule && 'task' in schedule) {
-              const rework = schedule.task;
-              this.event(
-                s,
-                'rework_created',
-                `Linked ${rework.id} to ${targetedAuthor.id}`,
-                rework,
-                target.versionId,
-              );
-              return;
-            }
-            t.status = 'failed';
-            t.step = 'Awaiting further rework';
-            s.commission.status = 'paused';
-            s.commission.summary =
-              schedule && 'path' in schedule
-                ? `Another current artifact already owns ${schedule.path}`
-                : 'Resolve affected task requests before reworking';
-            return;
-          }
-          t.status = 'queued';
-          for (const author of authors) {
-            const old = s.tasks.find((t) => t.id === author.id)!;
-            const outputs = s.artifacts.filter((artifact) => artifact.taskId === old.id);
-            const preserveFamily =
-              old.replacesTaskId ||
-              outputs.some(
-                (artifact) => artifact.validity === 'current' && artifact.webSources?.length,
-              );
-            old.status = 'rework_required';
-            invalidateLineage(
-              s,
-              outputs.map((artifact) => artifact.versionId),
-            );
-            const rework = {
-              ...structuredClone(old),
-              id: randomUUID(),
-              ...(preserveFamily && { replacesTaskId: old.id }),
-              kind: old.kind === 'office' ? ('implement' as const) : old.kind,
-              title: `Rework: ${old.title}`,
-              description: `${old.description}\nReview feedback: ${String(args.summary)}\nReworks task ${old.id}`,
-              status: 'queued' as const,
-              outputArtifactIds: [],
-              inputVersions: [],
-              attempts: 0,
-              step: 'Rework requested',
-              createdAt: now(),
-              updatedAt: now(),
-            };
-            s.tasks.push(rework);
-            for (const dependent of s.tasks) {
-              if (
-                !dependent.dependencies.includes(old.id) ||
-                (dependent.id !== t.id &&
-                  (!preserveFamily || !['queued', 'waiting_dependency'].includes(dependent.status)))
-              )
-                continue;
-              dependent.dependencies = dependent.dependencies.map((dep) =>
-                dep === old.id ? rework.id : dep,
-              );
-              if (dependent.dependencyKinds?.[old.id]) {
-                dependent.dependencyKinds[rework.id] = dependent.dependencyKinds[old.id];
-                delete dependent.dependencyKinds[old.id];
-              }
-            }
-            this.event(s, 'rework_created', `Linked ${rework.id} to ${old.id}`, rework);
-          }
-        } else {
-          t.status = 'failed';
-          t.step = retryableSourceReview
-            ? 'Original sources could not be verified'
-            : 'Unable to verify';
-          if (retryableSourceReview) t.error = webSourcesUnverified;
-          s.commission.status = 'paused';
-          s.commission.summary = retryableSourceReview
-            ? 'Original sources could not be verified; resume to retry the review'
-            : 'Review evidence is insufficient; further verification is required';
-        }
-      },
-      {
-        taskId,
-      },
-    );
-    return {
-      ok: true,
-      verdict,
-    };
-  }
   async close(pendingCommands: Promise<unknown>[] = []): Promise<void> {
     if (this.closed) return;
     this.closing = true;
-    clearInterval(this.budgetTimer);
+    this.clock.stop();
     this.dailyNews.close();
     this.dialogueShutdown.abort();
     for (const run of this.running.values()) run.controller.abort(new Error('Runtime closing'));

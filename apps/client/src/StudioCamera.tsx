@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ComponentRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { OrbitControls } from './scene-primitives';
 import { PerspectiveCamera, Vector3 } from 'three';
 import type { GroundPoint } from './island-motion';
 import {
