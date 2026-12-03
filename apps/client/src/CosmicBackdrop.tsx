@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { dayIslandLight, type IslandLight } from './island-daylight';
+import { clearIslandWeather, type IslandWeather } from './island-weather';
 
 type ColoredSurface = { position: Float32Array; color: Float32Array };
 type IndexedSurface = ColoredSurface & { index: Uint16Array };
@@ -280,20 +281,24 @@ function starField(reduced: boolean) {
 const StarField = memo(function StarField({
   reduced,
   light,
+  weather = clearIslandWeather,
 }: {
   reduced: boolean;
   light: IslandLight;
+  weather?: IslandWeather;
 }) {
   const pixels = useThree(
     ({ viewport, size }) => viewport.dpr * THREE.MathUtils.clamp(size.height / 760, 0.72, 1.4),
   );
   const field = useMemo(() => starField(reduced), [reduced]);
   const { bright, mid, faint } = light.stars;
+  const { starVisibility } = weather;
   const uniforms = useMemo(
     () => ({
       pixels: { value: 1 },
       visibility: { value: new THREE.Vector3() },
       night: { value: 0 },
+      starVisibility: { value: 1 },
     }),
     [],
   );
@@ -301,9 +306,11 @@ const StarField = memo(function StarField({
     uniforms.pixels.value = pixels;
     uniforms.visibility.value.set(bright, mid, faint);
     uniforms.night.value = light.night;
-  }, [uniforms, pixels, bright, mid, faint, light.night]);
+    uniforms.starVisibility.value = starVisibility;
+  }, [uniforms, pixels, bright, mid, faint, light.night, starVisibility]);
+  const userData = useMemo(() => ({ starVisibility }), [starVisibility]);
   return (
-    <points renderOrder={-10} frustumCulled={false}>
+    <points name="star-field" userData={userData} renderOrder={-10} frustumCulled={false}>
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[field.position, 3]} />
         <bufferAttribute attach="attributes-color" args={[field.color, 3]} />
@@ -321,11 +328,12 @@ const StarField = memo(function StarField({
           uniform float pixels;
           uniform vec3 visibility;
           uniform float night;
+          uniform float starVisibility;
           varying vec3 tint;
           varying float strength;
           void main() {
             float tier = star.z < .5 ? visibility.x : (star.z < 1.5 ? visibility.y : visibility.z);
-            strength = star.y * tier * mix(.70, 1.0, night) * mix(1.0, night, star.w);
+            strength = star.y * tier * mix(.70, 1.0, night) * mix(1.0, night, star.w) * starVisibility;
             tint = color;
             gl_PointSize = max(1.0, star.x * pixels);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -420,18 +428,23 @@ function ringSurface() {
 export const CosmicBackdrop = memo(function CosmicBackdrop({
   reduced = false,
   light = dayIslandLight,
+  weather = clearIslandWeather,
 }: {
   reduced?: boolean;
   light?: IslandLight;
+  weather?: IslandWeather;
 }) {
   const root = useRef<THREE.Group>(null);
   const nightTexture = useRef<THREE.DataTexture | null>(null);
   const sky = useMemo(skySurfaces, []);
   const { dusk, night } = light;
+  const { cloudCover, starVisibility } = weather;
   const uniforms = useMemo(
     () => ({
       duskMix: { value: 0 },
       nightMix: { value: 0 },
+      cloudCover: { value: 0 },
+      starVisibility: { value: 1 },
       nightSky: { value: null as THREE.DataTexture | null },
     }),
     [],
@@ -442,8 +455,10 @@ export const CosmicBackdrop = memo(function CosmicBackdrop({
     }
     uniforms.duskMix.value = dusk;
     uniforms.nightMix.value = night;
+    uniforms.cloudCover.value = cloudCover;
+    uniforms.starVisibility.value = starVisibility;
     uniforms.nightSky.value = nightTexture.current;
-  }, [uniforms, dusk, night]);
+  }, [uniforms, dusk, night, cloudCover, starVisibility]);
   useLayoutEffect(
     () => () => {
       nightTexture.current?.dispose();
@@ -487,20 +502,35 @@ export const CosmicBackdrop = memo(function CosmicBackdrop({
             }
           `}
           fragmentShader={`
+            uniform float duskMix;
             uniform float nightMix;
+            uniform float cloudCover;
+            uniform float starVisibility;
             uniform sampler2D nightSky;
             varying vec3 skyColor;
             varying vec2 skyUv;
             void main() {
               vec3 tint = skyColor;
-              if (nightMix > 0.0) tint += texture2D(nightSky, skyUv).rgb * nightMix;
+              if (nightMix > 0.0) {
+                vec3 clearNight = texture2D(nightSky, skyUv).rgb;
+                vec3 mutedNight = vec3(0.003, 0.006, 0.021);
+                tint += mix(mutedNight, clearNight, starVisibility) * nightMix;
+              }
+              if (cloudCover > 0.0) {
+                float dayWeight = max(0.0, 1.0 - duskMix - nightMix);
+                vec3 overcastDay = vec3(0.055, 0.088, 0.152);
+                vec3 overcastDusk = vec3(0.037, 0.041, 0.084);
+                vec3 overcastNight = vec3(0.007, 0.013, 0.036);
+                vec3 overcast = overcastDay * dayWeight + overcastDusk * duskMix + overcastNight * nightMix;
+                tint = mix(tint, overcast, cloudCover * 0.56);
+              }
               gl_FragColor = vec4(tint, 1.0);
               #include <colorspace_fragment>
             }
           `}
         />
       </mesh>
-      <StarField reduced={reduced} light={light} />
+      <StarField reduced={reduced} light={light} weather={weather} />
       <group scale={celestialDistance}>
         <Planet position={ringedPlanet} radius={10.5} />
         <mesh position={ringedPlanet} rotation={ringTilt} renderOrder={-5}>
@@ -516,40 +546,50 @@ export const CosmicBackdrop = memo(function CosmicBackdrop({
 export const IslandSkyLighting = memo(function IslandSkyLighting({
   light,
   overview = false,
+  weather = clearIslandWeather,
 }: {
   light: IslandLight;
   overview?: boolean;
+  weather?: IslandWeather;
 }) {
   const { dusk, night } = light;
+  const { cloudCover } = weather;
   const colors = useMemo(() => {
     const mix = (day: string, sunset: string, moonlight: string) =>
       new THREE.Color(day)
         .lerp(new THREE.Color(sunset), dusk)
         .lerp(new THREE.Color(moonlight), night);
-    return {
-      ambient: mix('#ffffff', '#fbe5d8', '#c9d6ec'),
-      sky: mix(overview ? '#cedaff' : '#d3e5fe', '#bbcadf', '#a9c8f0'),
-      ground: mix(overview ? '#665575' : '#71637d', '#685674', '#615475'),
-      key: mix(overview ? '#ffe7c5' : '#ffe5bf', '#ffd09d', '#bfd6f7'),
-      rim: mix('#a9c1f4', '#aabfe9', '#9bbcf3'),
-    };
-  }, [dusk, night, overview]);
+    const ambient = mix('#ffffff', '#fbe5d8', '#c9d6ec');
+    const sky = mix(overview ? '#cedaff' : '#d3e5fe', '#bbcadf', '#a9c8f0');
+    const ground = mix(overview ? '#665575' : '#71637d', '#685674', '#615475');
+    const key = mix(overview ? '#ffe7c5' : '#ffe5bf', '#ffd09d', '#bfd6f7');
+    const rim = mix('#a9c1f4', '#aabfe9', '#9bbcf3');
+    if (cloudCover > 0) {
+      ambient.lerp(new THREE.Color('#cfdced'), cloudCover * 0.22);
+      sky.lerp(new THREE.Color('#9fb4cf'), cloudCover * 0.35);
+      key.lerp(new THREE.Color('#d8e2ee'), cloudCover * 0.25);
+    }
+    return { ambient, sky, ground, key, rim };
+  }, [dusk, night, overview, cloudCover]);
   const intensity = (day: number, sunset: number, moonlight: number) =>
     day * (1 - dusk - night) + sunset * dusk + moonlight * night;
+  const keyFactor = 1 - cloudCover * 0.28;
+  const ambientFactor = 1 + cloudCover * 0.14;
+  const hemiFactor = 1 + cloudCover * 0.1;
   return (
     <>
       <ambientLight
         color={colors.ambient}
-        intensity={intensity(overview ? 0.9 : 0.6, 0.62, 0.53)}
+        intensity={intensity(overview ? 0.9 : 0.6, 0.62, 0.53) * ambientFactor}
       />
       <hemisphereLight
         color={colors.sky}
         groundColor={colors.ground}
-        intensity={intensity(overview ? 1.4 : 1.12, 1.01, 0.83)}
+        intensity={intensity(overview ? 1.4 : 1.12, 1.01, 0.83) * hemiFactor}
       />
       <directionalLight
         position={overview ? [-8, 14, 8] : [-8, 9, 6]}
-        intensity={intensity(overview ? 2 : 2.58, 1.7, 1.05)}
+        intensity={intensity(overview ? 2 : 2.58, 1.7, 1.05) * keyFactor}
         color={colors.key}
       />
       {!overview && (

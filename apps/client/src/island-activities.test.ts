@@ -7,7 +7,13 @@ import {
   segmentIsWalkable,
 } from './island-motion';
 import { FACILITIES, type FacilityId } from './island-facilities';
-import { advanceLeisure, createLeisure, releaseLeisure, swingAngle } from './island-activities';
+import {
+  SHELTER_FACILITIES,
+  advanceLeisure,
+  createLeisure,
+  releaseLeisure,
+  swingAngle,
+} from './island-activities';
 
 const homes = { mori: [-3.45, 1.2], luma: [3.45, 1.2], user: [0, 3.65] } as const;
 function actor(id = 'mori') {
@@ -179,5 +185,89 @@ describe('automatic island leisure', () => {
     expect([...visited].sort()).toEqual(['sit', 'swing', 'tea']);
     releaseLeisure(a.state, a.reservations);
     expect(swingAngle(a.state)).toBe(0);
+  });
+
+  it('sends two idle partners to distinct shelters in rain, dispatches work cleanly, and resumes roaming when clear', () => {
+    const reservations = new Map<FacilityId, string>();
+    const mori = {
+      state: createLeisure('mori'),
+      walker: createWalker('mori', [...homes.mori]),
+      home: [...homes.mori] as [number, number],
+    };
+    const luma = {
+      state: createLeisure('luma'),
+      walker: createWalker('luma', [...homes.luma]),
+      home: [...homes.luma] as [number, number],
+    };
+
+    const stepPair = (options: { moriIdle?: boolean; lumaIdle?: boolean; sheltering: boolean }) => {
+      for (const [member, idle] of [
+        [mori, options.moriIdle ?? true],
+        [luma, options.lumaIdle ?? true],
+      ] as const) {
+        advanceLeisure(member.state, 0.05, {
+          position: member.walker.position,
+          idle,
+          active: true,
+          reduced: false,
+          capable: true,
+          visitingHarbor: !!member.walker.harborVisit,
+          sheltering: options.sheltering,
+          reservations,
+        });
+        advanceWalker(member.walker, 0.05, {
+          roaming: idle && !member.state.facility,
+          target: member.state.facility ? FACILITIES[member.state.facility].approach : member.home,
+          active: true,
+          reduced: false,
+        });
+      }
+    };
+
+    // Start on an exposed outdoor seat first to verify rain immediately triggers leaving for shelter.
+    while (mori.state.stage !== 'enjoying') {
+      stepPair({ sheltering: false });
+    }
+    expect(FACILITIES[mori.state.facility!].sheltered).toBeFalsy();
+
+    // Rain starts: both idle partners seek two distinct shelters and stay sheltered.
+    for (
+      let i = 0;
+      i < 2500 && !(mori.state.stage === 'enjoying' && luma.state.stage === 'enjoying');
+      i++
+    ) {
+      stepPair({ sheltering: true });
+    }
+    expect(mori.state.stage).toBe('enjoying');
+    expect(luma.state.stage).toBe('enjoying');
+    expect(SHELTER_FACILITIES).toContain(mori.state.facility);
+    expect(SHELTER_FACILITIES).toContain(luma.state.facility);
+    expect(mori.state.facility).not.toBe(luma.state.facility);
+    expect(reservations.get(mori.state.facility!)).toBe('mori');
+    expect(reservations.get(luma.state.facility!)).toBe('luma');
+
+    // Prolonged rain does not time out sheltered partners back into the rain.
+    for (let i = 0; i < 800; i++) stepPair({ sheltering: true });
+    expect(mori.state.stage).toBe('enjoying');
+    expect(luma.state.stage).toBe('enjoying');
+
+    // Dispatching a task to mori releases mori's shelter while luma remains sheltered.
+    const lumaShelter = luma.state.facility!;
+    for (let i = 0; i < 1200 && mori.state.facility; i++) {
+      stepPair({ moriIdle: false, lumaIdle: true, sheltering: true });
+    }
+    expect(mori.state.facility).toBeUndefined();
+    expect(reservations.has(lumaShelter)).toBe(true);
+    expect(reservations.size).toBe(1);
+    expect(luma.state.stage).toBe('enjoying');
+    expect(luma.state.facility).toBe(lumaShelter);
+
+    // Rain clears: sheltered partner leaves smoothly and returns to normal roaming.
+    for (let i = 0; i < 400 && luma.state.facility; i++) {
+      stepPair({ moriIdle: false, lumaIdle: true, sheltering: false });
+    }
+    expect(luma.state.facility).toBeUndefined();
+    expect(luma.state.stage).toBe('roaming');
+    expect(reservations.size).toBe(0);
   });
 });

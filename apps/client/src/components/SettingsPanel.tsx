@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { Bootstrap, CharacterProfile, ProviderInput, Workspace } from '@astrisle/contracts';
 import { isValidCharacterName } from '@astrisle/contracts';
 import type { IslandLightMode } from '../island-daylight';
+import type { IslandWeatherMode } from '../island-weather';
 import type { IslandThemeId } from '../islands';
 import { PartnerCreator } from '../PartnerCreator';
 import { PartnerSkills } from '../PartnerSkills';
 import { SceneQualitySelect, type SceneQuality } from '../render-quality';
-import { IslandThemeSelect, LightOptions } from './StudioPrimitives';
+import { IslandThemeSelect, LightOptions, WeatherOptions } from './StudioPrimitives';
 
 const protocolPresets: Record<
   ProviderInput['kind'],
@@ -35,6 +36,10 @@ export function SettingsPanel({
   onQuality,
   lightMode,
   onLightMode,
+  weatherMode,
+  onWeatherMode,
+  weatherMuted,
+  onWeatherMuted,
   workspace,
   islandTheme,
   onIslandTheme,
@@ -51,6 +56,10 @@ export function SettingsPanel({
   onQuality: (quality: SceneQuality) => void;
   lightMode: IslandLightMode;
   onLightMode: (mode: IslandLightMode) => void;
+  weatherMode: IslandWeatherMode;
+  onWeatherMode: (mode: IslandWeatherMode) => void;
+  weatherMuted: boolean;
+  onWeatherMuted: (muted: boolean) => void;
   workspace?: Workspace;
   islandTheme?: IslandThemeId;
   onIslandTheme: (themeId?: IslandThemeId) => void;
@@ -110,6 +119,24 @@ export function SettingsPanel({
       >
         <LightOptions />
       </select>
+      <label htmlFor="island-weather">岛上天气</label>
+      <select
+        id="island-weather"
+        aria-label="岛上天气"
+        value={weatherMode}
+        onChange={(e) => onWeatherMode(e.target.value as IslandWeatherMode)}
+      >
+        <WeatherOptions />
+      </select>
+      <label className="check-label">
+        <input
+          type="checkbox"
+          aria-label="静音环境雨声"
+          checked={weatherMuted}
+          onChange={(e) => onWeatherMuted(e.target.checked)}
+        />
+        静音环境雨声
+      </label>
       <label className="check-label">
         <input type="checkbox" checked={reduced} onChange={(e) => onReduced(e.target.checked)} />
         减少角色动作

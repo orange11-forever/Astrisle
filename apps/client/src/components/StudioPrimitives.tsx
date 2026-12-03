@@ -66,6 +66,17 @@ export function LightOptions() {
   );
 }
 
+export function WeatherOptions() {
+  return (
+    <>
+      <option value="clear">晴朗</option>
+      <option value="auto">自动天气</option>
+      <option value="rain">阵雨</option>
+      <option value="clearing">雨后放晴</option>
+    </>
+  );
+}
+
 export function Status({ value }: { value: string }) {
   return <span className={`status status-${value}`}>{statusText[value] || value}</span>;
 }
