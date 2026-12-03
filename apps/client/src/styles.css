@@ -14,6 +14,10 @@
   --teal: #326d69;
   --line: #d6e0e2;
   --brass: #9c7940;
+  --shell-paper: #f4f3ed;
+  --shell-rule: #c8d3cc;
+  --shell-ink: #254442;
+  --shell-muted: #4a605d;
 }
 * {
   box-sizing: border-box;
@@ -234,18 +238,6 @@ p {
   height: 30px;
   width: 30px;
   flex: 0 0 auto;
-}
-.workspace-heading {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 12px;
-}
-.workspace-heading strong {
-  font-weight: 500;
-}
-.breadcrumb {
-  color: #67808c;
 }
 .top-actions {
   margin-left: auto;
@@ -1618,7 +1610,8 @@ details > p {
   justify-content: center;
   padding: 50px;
 }
-.scene-loading {
+.scene-loading,
+.stage-loading {
   position: absolute;
   inset: 0;
   display: flex;
@@ -1632,6 +1625,28 @@ details > p {
   text-align: center;
   overflow-wrap: anywhere;
   background: #202a3c;
+}
+.error-boundary {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 18px;
+  border: 1px solid var(--shell-rule);
+  border-radius: 8px;
+  background: var(--shell-paper);
+  color: var(--shell-ink);
+}
+.error-boundary h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.error-boundary p {
+  margin: 0;
+}
+.error-boundary-root {
+  max-width: 440px;
+  margin: 12vh auto;
 }
 .scene-fallback h2 {
   font-weight: 400;
@@ -1662,6 +1677,15 @@ details > p {
 }
 .notice .icon-button {
   color: #d3e4df;
+}
+.notice.notice-empty {
+  width: 0;
+  height: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  overflow: hidden;
 }
 .modal {
   width: min(560px, calc(100vw - 32px));
@@ -1970,9 +1994,6 @@ details > p {
     flex: 0;
     min-height: 0;
   }
-  .workspace-heading {
-    display: none;
-  }
   .stage-title {
     left: 20px;
   }
@@ -2136,12 +2157,8 @@ details > p {
 /* The island is the main surface. Work panels are intentionally opened on demand. */
 .studio {
   --shell-top: 56px;
-  --shell-paper: #f4f3ed;
   --shell-rail: #e8ede8;
-  --shell-rule: #c8d3cc;
   --shell-active: #dce7de;
-  --shell-ink: #254442;
-  --shell-muted: #4a605d;
   --stage-gutter: 28px;
   --dock-bottom: 24px;
   grid-template-columns: 56px minmax(0, 1fr);

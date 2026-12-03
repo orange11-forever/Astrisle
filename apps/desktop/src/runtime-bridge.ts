@@ -2,6 +2,9 @@ import { utilityProcess } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
+const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+const CLOSE_TIMEOUT_MS = 8_000;
+
 interface Pending {
   resolve(value: unknown): void;
   reject(error: Error): void;
@@ -42,18 +45,26 @@ export class RuntimeBridge extends EventEmitter {
     });
   }
   call<T>(method: string, ...args: unknown[]): Promise<T> {
+    return this.callWithTimeout<T>(method, args, DEFAULT_CALL_TIMEOUT_MS);
+  }
+  private callWithTimeout<T>(method: string, args: unknown[], timeoutMs: number): Promise<T> {
     if (this.exited) return Promise.reject(new Error('运行时连接已断开，请重启应用恢复任务'));
     const id = randomUUID();
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('运行时回执超时，请查询原请求状态，不要重复提交'));
-      }, 120_000);
+      }, timeoutMs);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       this.child.postMessage({ id, method, args });
     });
   }
-  async close(): Promise<void> {
-    if (!this.exited) await this.call('close');
+  async close(timeoutMs = CLOSE_TIMEOUT_MS): Promise<void> {
+    if (this.exited) return;
+    try {
+      await this.callWithTimeout('close', [], timeoutMs);
+    } catch {
+      if (!this.exited) this.child.kill();
+    }
   }
 }

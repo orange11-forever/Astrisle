@@ -8,6 +8,8 @@ import type { ToolContext } from '../../packages/contracts/src/index';
 import { resolveDesktopPaths } from '../../apps/desktop/src/paths';
 import { contentSecurityPolicy } from '../../apps/desktop/src/security';
 import { createExecutor } from '../../packages/executor/src/index';
+import { validatePath } from '../../packages/executor/src/path-guard';
+import { redact, runProcess } from '../../packages/executor/src/process';
 import {
   isRestrictedIpAddress,
   webRead,
@@ -166,7 +168,7 @@ describe('renderer Content Security Policy', () => {
   it('enforces a strict script policy in packaged mode while allowing blob/data models and inline Three/React styles', () => {
     const policy = contentSecurityPolicy();
     expect(policy).toBe(
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'none'",
     );
     expect(policy).not.toContain("script-src 'self' 'unsafe-inline'");
     expect(policy).not.toContain('unsafe-eval');
@@ -223,8 +225,27 @@ describe('private/local IP classification and DNS rebinding protection', () => {
     '::ffff:172.16.5.4',
     '::ffff:192.168.1.1',
     '0:0:0:0:0:ffff:169.254.169.254',
+    '64:ff9b::1.1.1.1',
+    '64:ff9b::169.254.169.254',
+    '64:ff9b:1::1',
+    '2002:a00:1::1',
+    '2002:7f00:1::1',
+    '100::1',
+    '2001:db8::1',
   ])('classifies restricted private, loopback, or link-local address: %s', (address) => {
     expect(isRestrictedIpAddress(address)).toBe(true);
+  });
+
+  it('supports allowLoopback option in isRestrictedIpAddress without weakening non-loopback blocks', () => {
+    expect(isRestrictedIpAddress('127.0.0.1', { allowLoopback: true })).toBe(false);
+    expect(isRestrictedIpAddress('::1', { allowLoopback: true })).toBe(false);
+    expect(isRestrictedIpAddress('::ffff:127.0.0.1', { allowLoopback: true })).toBe(false);
+    expect(isRestrictedIpAddress('169.254.169.254', { allowLoopback: true })).toBe(true);
+    expect(isRestrictedIpAddress('10.0.0.1', { allowLoopback: true })).toBe(true);
+    expect(isRestrictedIpAddress('64:ff9b::1.1.1.1', { allowLoopback: true })).toBe(true);
+    expect(isRestrictedIpAddress('2002:a00:1::1', { allowLoopback: true })).toBe(true);
+    expect(isRestrictedIpAddress('100::1', { allowLoopback: true })).toBe(true);
+    expect(isRestrictedIpAddress('2001:db8::1', { allowLoopback: true })).toBe(true);
   });
 
   it.each([
@@ -357,4 +378,350 @@ describe('private/local IP classification and DNS rebinding protection', () => {
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('pins DNS lookup results to the socket without a second lookup (eliminates DNS rebinding TOCTOU)', async () => {
+    const server = createServer((req, res) => {
+      res.end(`pinned:${req.headers.host}`);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const lookup = vi
+      .fn<HostLookup>()
+      .mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+      .mockResolvedValueOnce([{ address: '169.254.169.254', family: 4 }]);
+    const context = makeContext({ allowedHosts: ['localhost'] });
+
+    const response = await webRead(`http://localhost:${port}/check`, context, { lookup });
+    expect(response).toMatchObject({
+      ok: true,
+      output: `pinned:localhost:${port}`,
+      metadata: { status: 200, url: `http://localhost:${port}/check` },
+    });
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith('localhost', { all: true, verbatim: true });
+
+    await expect(
+      webRead(`http://localhost:${port}/check`, context, { lookup, allowLoopback: false }),
+    ).rejects.toMatchObject({ code: 'SCOPE_DENIED' });
+    await expect(
+      webRead(`http://127.0.0.1:${port}/check`, makeContext({ allowedHosts: ['127.0.0.1'] }), {
+        allowLoopback: false,
+      }),
+    ).rejects.toMatchObject({ code: 'SCOPE_DENIED' });
+
+    const domainLoopbackLookup = vi
+      .fn<HostLookup>()
+      .mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+    await expect(
+      webRead(
+        'https://docs.example.com/article',
+        makeContext({ allowedHosts: ['docs.example.com'] }),
+        {
+          lookup: domainLoopbackLookup,
+          allowLoopback: true,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'SCOPE_DENIED' });
+  });
+
+  it.each([
+    '169.254.169.254',
+    '10.0.0.1',
+    '192.168.1.1',
+    '172.16.0.1',
+    '[fc00::1]',
+    '[fe80::1]',
+    '[64:ff9b::169.254.169.254]',
+    '[2002:a00:1::1]',
+  ])(
+    'blocks literal private/restricted IP %s even when explicitly in allowedHosts or searchEndpoint',
+    async (host) => {
+      const readContext = makeContext({ allowedHosts: [host] });
+      await expect(webRead(`http://${host}/latest/meta-data/`, readContext)).rejects.toMatchObject({
+        code: 'SCOPE_DENIED',
+      });
+
+      const searchContext = makeContext({
+        allowedHosts: ['docs.example.com'],
+        searchEndpoint: `http://${host}/search`,
+      });
+      await expect(webSearch('metadata', searchContext)).rejects.toMatchObject({
+        code: 'SCOPE_DENIED',
+      });
+    },
+  );
+
+  it('blocks domains resolving to NAT64, 6to4, discard, or documentation IPv6 ranges', async () => {
+    const context = makeContext({ allowedHosts: ['docs.example.com'] });
+    for (const address of ['64:ff9b::169.254.169.254', '2002:a00:1::1', '100::1', '2001:db8::1']) {
+      const lookup = vi.fn<HostLookup>().mockResolvedValue([{ address, family: 6 }]);
+      await expect(
+        webRead('https://docs.example.com/doc', context, { lookup }),
+      ).rejects.toMatchObject({ code: 'SCOPE_DENIED' });
+    }
+  });
+});
+
+describe('secret redaction, path guards, and process hardening', () => {
+  it('redacts provider keys, tokens, PEM blocks, credentialed URLs, and extraSecrets', () => {
+    const geminiKey = `AIza${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r'}`;
+    const ghPat = `ghp_${'1234567890abcdef1234567890abcdef1234'}`;
+    const ghFinePat = `github_pat_${'11ABCDEF0123456789_abcdef123456'}`;
+    const awsKey = 'AKIAIOSFODNN7EXAMPLE';
+    const jwt =
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+    const pem =
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtest\n-----END RSA PRIVATE KEY-----';
+    const sample = [
+      `gemini=${geminiKey}`,
+      `gh=${ghPat} ${ghFinePat}`,
+      `aws=${awsKey}`,
+      'Authorization: Basic dXNlcjpwYXNzMTIzNA==',
+      'x-api-key: secret-header-1',
+      'x-goog-api-key: secret-header-2',
+      'OPENAI_API_KEY=env-secret-value',
+      'DB_PASSWORD="my-db-password"',
+      `jwt=${jwt}`,
+      pem,
+      'https://alice:s3cr3t@example.com/repo',
+      'custom=custom-token-9999 short=abc',
+    ].join('\n');
+
+    const cleaned = redact(sample, ['custom-token-9999', 'abc']);
+    expect(cleaned).not.toContain(geminiKey);
+    expect(cleaned).not.toContain(ghPat);
+    expect(cleaned).not.toContain(ghFinePat);
+    expect(cleaned).not.toContain(awsKey);
+    expect(cleaned).not.toContain('dXNlcjpwYXNzMTIzNA==');
+    expect(cleaned).not.toContain('secret-header-1');
+    expect(cleaned).not.toContain('secret-header-2');
+    expect(cleaned).not.toContain('env-secret-value');
+    expect(cleaned).not.toContain('my-db-password');
+    expect(cleaned).not.toContain(jwt);
+    expect(cleaned).not.toContain('MIIEowIBAAKCAQEAtest');
+    expect(cleaned).not.toContain('s3cr3t');
+    expect(cleaned).not.toContain('custom-token-9999');
+    expect(cleaned).toContain('https://alice:[REDACTED]@example.com/repo');
+    expect(cleaned).toContain('short=abc');
+  });
+
+  it('rejects relative executables and oversized Windows command lines in runProcess and process_run', async () => {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), 'astrisle-proc-sec-')));
+    tempDirs.push(cwd);
+
+    await expect(
+      runProcess('node', ['-v'], {
+        cwd,
+        signal: new AbortController().signal,
+        timeoutMs: 5000,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+
+    const executor = createExecutor({ projectRoot: process.cwd() });
+    const result = await executor.execute(
+      'process_run',
+      { command: 'node.exe', args: ['-v'] },
+      {
+        commissionId: 'c',
+        taskId: 't',
+        runId: 'r',
+        workPath: cwd,
+        scope: {
+          readRoots: [],
+          writeRoots: [cwd],
+          allowProcess: true,
+          allowNetwork: false,
+          allowedHosts: [],
+        },
+        signal: new AbortController().signal,
+      },
+    );
+    expect(result).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+
+    if (process.platform === 'win32') {
+      await expect(
+        runProcess(process.execPath, ['a'.repeat(16_500), 'b'.repeat(16_500)], {
+          cwd,
+          signal: new AbortController().signal,
+          timeoutMs: 5000,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')(
+    'rejects extended Windows reserved device names including CONIN$, CONOUT$, CLOCK$, and superscript COM/LPT',
+    () => {
+      for (const reserved of [
+        'CONIN$',
+        'CONOUT$.txt',
+        'CLOCK$',
+        'sub/COM\u00b9',
+        'sub/COM\u00b2.md',
+        'LPT\u00b3',
+      ]) {
+        expect(() => validatePath(reserved)).toThrow(/Ambiguous Windows path/);
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32')(
+    'retries publishingProbe after transient failure and caches only once available',
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'astrisle-probe-retry-')));
+      tempDirs.push(root);
+      const countFile = join(root, 'probe-count.txt');
+      const workerFile = join(root, 'worker.py');
+      await writeFile(
+        workerFile,
+        [
+          'import json, pathlib, sys',
+          'json.load(sys.stdin)',
+          `p = pathlib.Path(${JSON.stringify(countFile)})`,
+          'n = int(p.read_text()) + 1 if p.exists() else 1',
+          'p.write_text(str(n))',
+          'if n == 1:',
+          '    print(json.dumps({"ok": True, "available": False}))',
+          'else:',
+          '    print(json.dumps({"ok": True, "available": True}))',
+        ].join('\n'),
+      );
+
+      const executor = createExecutor({
+        projectRoot: process.cwd(),
+        workerPath: workerFile,
+      });
+
+      const first = await executor.capabilities();
+      expect(first.find((c) => c.id === 'source_publishing')?.available).toBe(false);
+
+      const second = await executor.capabilities();
+      expect(second.find((c) => c.id === 'source_publishing')?.available).toBe(true);
+
+      const third = await executor.capabilities();
+      expect(third.find((c) => c.id === 'source_publishing')?.available).toBe(true);
+
+      const { readFile } = await import('node:fs/promises');
+      expect(await readFile(countFile, 'utf8')).toBe('2');
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32')(
+    'redacts secrets in inspect_delivery metadata and omits unwhitelisted raw worker fields',
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'astrisle-inspect-meta-')));
+      tempDirs.push(root);
+      const workerFile = join(root, 'worker.py');
+      const geminiKey = `AIza${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r'}`;
+      await writeFile(join(root, 'doc.docx'), 'placeholder');
+      await writeFile(
+        workerFile,
+        [
+          'import json, sys',
+          'json.load(sys.stdin)',
+          `print(json.dumps({"ok": True, "files": [], "sourceSha256": "${'a'.repeat(64)}", "provenance": {"secretLeak": "${geminiKey}"}, "unexpectedExtra": "${geminiKey}", "document": {"format": "docx", "paragraphs": ["key=${geminiKey}"]}, "verification": {"structural": {"status": "passed", "detail": "ok"}}}))`,
+        ].join('\n'),
+      );
+
+      const executor = createExecutor({
+        projectRoot: process.cwd(),
+        workerPath: workerFile,
+      });
+      const result = await executor.execute(
+        'inspect_delivery',
+        { source: 'doc.docx' },
+        {
+          commissionId: 'c',
+          taskId: 't',
+          runId: 'r',
+          workPath: root,
+          scope: {
+            readRoots: [],
+            writeRoots: [root],
+            allowProcess: false,
+            allowNetwork: false,
+            allowedHosts: [],
+          },
+          signal: new AbortController().signal,
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(JSON.stringify(result)).not.toContain(geminiKey);
+      expect(result.metadata).not.toHaveProperty('provenance');
+      expect(result.metadata).not.toHaveProperty('unexpectedExtra');
+      expect(result.metadata?.document).toEqual({
+        format: 'docx',
+        paragraphs: ['key=[REDACTED]'],
+      });
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32')(
+    'rejects spoofed-header and oversized deflated ZIP bombs in Office worker via streaming byte cap',
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'astrisle-zip-bomb-')));
+      tempDirs.push(root);
+      const spoofedBombPath = join(root, 'spoofed-bomb.xlsx');
+      const oversizedEntryPath = join(root, 'oversized-entry.xlsx');
+      const pythonPath = join(process.cwd(), '.venv/Scripts/python.exe');
+      const makeBombs = await runProcess(
+        pythonPath,
+        [
+          '-I',
+          '-c',
+          [
+            'import struct, sys, zipfile',
+            'spoofed, oversized = sys.argv[1], sys.argv[2]',
+            'payload = b"0" * (65 * 1024 * 1024)',
+            'with zipfile.ZipFile(oversized, "w", compression=zipfile.ZIP_DEFLATED) as z:',
+            '    z.writestr("xl/workbook.xml", payload)',
+            'data = bytearray(open(oversized, "rb").read())',
+            'orig = struct.pack("<I", len(payload))',
+            'spoof = struct.pack("<I", 16)',
+            'assert data.count(orig) >= 2',
+            'open(spoofed, "wb").write(data.replace(orig, spoof))',
+          ].join('\n'),
+          spoofedBombPath,
+          oversizedEntryPath,
+        ],
+        { cwd: root, signal: new AbortController().signal, timeoutMs: 30_000 },
+      );
+      expect(makeBombs.exitCode, makeBombs.output).toBe(0);
+
+      const executor = createExecutor({ projectRoot: process.cwd() });
+      const ctx: ToolContext = {
+        commissionId: 'c',
+        taskId: 't',
+        runId: 'r',
+        workPath: root,
+        scope: {
+          readRoots: [],
+          writeRoots: [root],
+          allowProcess: false,
+          allowNetwork: false,
+          allowedHosts: [],
+        },
+        signal: new AbortController().signal,
+      };
+
+      const oversizedResult = await executor.execute(
+        'inspect_delivery',
+        { source: 'oversized-entry.xlsx' },
+        ctx,
+      );
+      expect(oversizedResult.ok).toBe(false);
+      expect(oversizedResult.output).toMatch(/unpacked size limit/i);
+
+      const spoofedResult = await executor.execute(
+        'inspect_delivery',
+        { source: 'spoofed-bomb.xlsx' },
+        ctx,
+      );
+      expect(spoofedResult.ok).toBe(false);
+      expect(spoofedResult.code).toBe('OFFICE_UNSUPPORTED');
+    },
+    30_000,
+  );
 });

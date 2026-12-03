@@ -23,6 +23,7 @@ import zipfile
 MAX_SOURCE = 1024 * 1024
 MAX_FILE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
+MAX_ENTRY_UNPACKED = 64 * 1024 * 1024
 MAX_AST = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 384 * 1024
 MAX_EMBEDDED_BYTES = 512 * 1024
@@ -97,30 +98,52 @@ def web_link(target):
         return False
 
 
-def validate_archive(archive, fmt):
+def read_archive_entry(archive, entry, remaining_budget, collect=True):
+    entry_limit = min(MAX_ENTRY_UNPACKED, remaining_budget)
+    chunks = [] if collect else None
+    total = 0
+    with archive.open(entry) as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > entry_limit:
+                raise OfficeError('Office archive exceeds unpacked size limit')
+            if collect:
+                chunks.append(chunk)
+    return total, (b''.join(chunks) if collect else None)
+
+
+def validate_archive(archive, fmt, remaining_budget=MAX_UNPACKED):
     members = archive.infolist()
-    if len(members) > 5000 or sum(entry.file_size for entry in members) > MAX_UNPACKED:
+    if len(members) > 5000 or sum(entry.file_size for entry in members) > remaining_budget:
         raise OfficeError('Office archive exceeds unpacked size limit')
     names = {entry.filename.casefold() for entry in members}
     if len(names) != len(members):
         raise OfficeError('Duplicate archive members are unsupported')
+    total_unpacked = 0
     for entry in members:
         name = entry.filename.lower()
         if entry.flag_bits & 1 or name.startswith('/') or '\\' in name or '..' in name.split('/'):
             raise OfficeError('Encrypted or unsafe Office archive')
         chart_workbook = fmt == 'pptx' and name.startswith('ppt/embeddings/') and name.endswith('.xlsx')
-        if chart_workbook:
-            with zipfile.ZipFile(io.BytesIO(archive.read(entry))) as embedded:
-                validate_archive(embedded, 'xlsx')
         forbidden = ('vbaproject', '/externallinks/', '/activex/', '/slicers/', '/pivot',
                      '/diagrams/', '/ctrlprops/', 'signature')
         if any(token in name for token in forbidden) or ('/embeddings/' in name and not chart_workbook):
             raise OfficeError('Unsupported macros, embedded objects, links or complex objects')
         if fmt == 'xlsx' and any(token in name for token in ('/drawings/', '/charts/', '/comments', '/threadedcomments/')):
             raise OfficeError('Workbook drawings, charts and comments require a native adapter')
+        need_bytes = chart_workbook or name.endswith(('.xml', '.rels'))
+        entry_bytes, data = read_archive_entry(
+            archive, entry, remaining_budget - total_unpacked, collect=need_bytes
+        )
+        total_unpacked += entry_bytes
+        if chart_workbook:
+            with zipfile.ZipFile(io.BytesIO(data)) as embedded:
+                total_unpacked += validate_archive(embedded, 'xlsx', remaining_budget - total_unpacked)
         if not name.endswith(('.xml', '.rels')):
             continue
-        data = archive.read(entry)
         xml_tokens = data.upper().replace(b'\x00', b'')
         if b'<!DOCTYPE' in xml_tokens or b'<!ENTITY' in xml_tokens:
             raise OfficeError('XML entities are unsupported')
@@ -147,6 +170,7 @@ def validate_archive(archive, fmt):
         if any(element.tag.rsplit('}', 1)[-1] in ('altChunk', 'object', 'oleObj', 'control', 'ins', 'del')
                for element in root.iter()):
             raise OfficeError('Unsupported complex or tracked content')
+    return total_unpacked
 
 
 def open_document(fmt, data, embedded_images=None):

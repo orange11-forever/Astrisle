@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { dayIslandLight, type IslandLight } from './island-daylight';
@@ -277,7 +277,13 @@ function starField(reduced: boolean) {
   return { position, color, properties };
 }
 
-function StarField({ reduced, light }: { reduced: boolean; light: IslandLight }) {
+const StarField = memo(function StarField({
+  reduced,
+  light,
+}: {
+  reduced: boolean;
+  light: IslandLight;
+}) {
   const pixels = useThree(
     ({ viewport, size }) => viewport.dpr * THREE.MathUtils.clamp(size.height / 760, 0.72, 1.4),
   );
@@ -285,12 +291,17 @@ function StarField({ reduced, light }: { reduced: boolean; light: IslandLight })
   const { bright, mid, faint } = light.stars;
   const uniforms = useMemo(
     () => ({
-      pixels: { value: pixels },
-      visibility: { value: new THREE.Vector3(bright, mid, faint) },
-      night: { value: light.night },
+      pixels: { value: 1 },
+      visibility: { value: new THREE.Vector3() },
+      night: { value: 0 },
     }),
-    [bright, mid, faint, pixels, light.night],
+    [],
   );
+  useLayoutEffect(() => {
+    uniforms.pixels.value = pixels;
+    uniforms.visibility.value.set(bright, mid, faint);
+    uniforms.night.value = light.night;
+  }, [uniforms, pixels, bright, mid, faint, light.night]);
   return (
     <points renderOrder={-10} frustumCulled={false}>
       <bufferGeometry>
@@ -336,7 +347,7 @@ function StarField({ reduced, light }: { reduced: boolean; light: IslandLight })
       />
     </points>
   );
-}
+});
 
 function SurfaceGeometry({ surface }: { surface: IndexedSurface }) {
   return (
@@ -406,7 +417,7 @@ function ringSurface() {
 }
 
 /** Static, camera-centered scenery; it never invalidates the demand-rendered canvas. */
-export function CosmicBackdrop({
+export const CosmicBackdrop = memo(function CosmicBackdrop({
   reduced = false,
   light = dayIslandLight,
 }: {
@@ -414,19 +425,32 @@ export function CosmicBackdrop({
   light?: IslandLight;
 }) {
   const root = useRef<THREE.Group>(null);
-  const nightTexture = useRef<THREE.DataTexture>(null);
+  const nightTexture = useRef<THREE.DataTexture | null>(null);
   const sky = useMemo(skySurfaces, []);
   const { dusk, night } = light;
-  if (night > 0 && !nightTexture.current) nightTexture.current = nightSkyTexture();
-  const texture = nightTexture.current;
-  useEffect(() => () => nightTexture.current?.dispose(), []);
   const uniforms = useMemo(
     () => ({
-      duskMix: { value: dusk },
-      nightMix: { value: night },
-      nightSky: { value: texture },
+      duskMix: { value: 0 },
+      nightMix: { value: 0 },
+      nightSky: { value: null as THREE.DataTexture | null },
     }),
-    [dusk, night, texture],
+    [],
+  );
+  useLayoutEffect(() => {
+    if (night > 0 && !nightTexture.current) {
+      nightTexture.current = nightSkyTexture();
+    }
+    uniforms.duskMix.value = dusk;
+    uniforms.nightMix.value = night;
+    uniforms.nightSky.value = nightTexture.current;
+  }, [uniforms, dusk, night]);
+  useLayoutEffect(
+    () => () => {
+      nightTexture.current?.dispose();
+      nightTexture.current = null;
+      uniforms.nightSky.value = null;
+    },
+    [uniforms],
   );
   const rings = useMemo(ringSurface, []);
   useFrame(({ camera }) => {
@@ -487,9 +511,9 @@ export function CosmicBackdrop({
       </group>
     </group>
   );
-}
+});
 
-export function IslandSkyLighting({
+export const IslandSkyLighting = memo(function IslandSkyLighting({
   light,
   overview = false,
 }: {
@@ -537,4 +561,4 @@ export function IslandSkyLighting({
       )}
     </>
   );
-}
+});

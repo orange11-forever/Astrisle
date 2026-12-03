@@ -1,6 +1,5 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { CharacterImportInspection } from '@astrisle/contracts';
@@ -30,10 +29,23 @@ export function createCharacterInspector(assetRoot: string, timeoutMs = 30_000) 
       throw new Error('Blocked untrusted character validator caller');
     return entry;
   };
+  ipcMain.removeHandler(READ);
+  ipcMain.removeHandler(REPORT);
   ipcMain.handle(READ, (event) => entry(event).bytes);
   ipcMain.handle(REPORT, (event, result: unknown) => {
     entry(event).finish(result);
   });
+  let validatorSession: Electron.Session | undefined;
+  const getValidatorSession = () => {
+    if (!validatorSession) {
+      validatorSession = session.fromPartition('character-validator', { cache: false });
+      validatorSession.setPermissionRequestHandler((_webContents, _permission, callback) =>
+        callback(false),
+      );
+      validatorSession.setPermissionCheckHandler(() => false);
+    }
+    return validatorSession;
+  };
   let admitted = 0;
   let queue: Promise<unknown> = Promise.resolve();
   return (bytes: Uint8Array): Promise<CharacterImportInspection> => {
@@ -41,13 +53,8 @@ export function createCharacterInspector(assetRoot: string, timeoutMs = 30_000) 
       return Promise.reject(new Error('模型验证资源已满或文件过大，请稍后重试'));
     admitted++;
     const validate = async (): Promise<CharacterImportInspection> => {
-      const partition = session.fromPartition(`character-validator-${randomUUID()}`, {
-        cache: false,
-      });
-      partition.setPermissionRequestHandler((_webContents, _permission, callback) =>
-        callback(false),
-      );
-      partition.setPermissionCheckHandler(() => false);
+      const partition = getValidatorSession();
+      await partition.clearStorageData().catch(() => {});
       partition.webRequest.onBeforeRequest((details, callback) => {
         callback({
           cancel:

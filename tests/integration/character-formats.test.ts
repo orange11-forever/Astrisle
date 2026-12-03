@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { CharacterStore } from '../../apps/desktop/src/characters';
 import { createCharacterModelCache } from '../../apps/client/src/characters/model-cache';
 import { inspectCharacterImport } from '../../apps/client/src/characters/model-cache';
 import * as THREE from 'three';
 import { asciiStl, binaryFbx, binaryStl, threeMf } from '../fixtures/character-formats';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const folders: string[] = [];
 afterEach(async () => {
@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 const obj = 'mtllib avatar.mtl\nv 0 0 0\nv 1 0 0\nv 0 2 0\nusemtl blue\nf 1 2 3\n';
 async function fixture() {
-  const folder = await mkdtemp(join(tmpdir(), 'astrisle-formats-'));
+  const folder = await createCanonicalTempDir('astrisle-formats-');
   folders.push(folder);
   await writeFile(join(folder, 'avatar.obj'), obj);
   await writeFile(join(folder, 'avatar.mtl'), 'newmtl blue\nKd 0.1 0.2 0.8\n');

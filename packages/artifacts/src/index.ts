@@ -1,14 +1,29 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Artifact } from '../../contracts/src/index';
+export const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 export function hash(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 export function blobPath(dataRoot: string, digest: string): string {
   if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid blob digest');
   return join(dataRoot, 'blobs', digest.slice(0, 2), digest);
+}
+export async function removeReadOnlyBlob(targetPath: string): Promise<boolean> {
+  try {
+    await chmod(targetPath, 0o644);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+  }
+  try {
+    await unlink(targetPath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 export async function publishArtifact(
   dataRoot: string,
@@ -19,14 +34,18 @@ export async function publishArtifact(
   const base = await realpath(workPath),
     path = await realpath(resolve(base, file)),
     rel = relative(base, path);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel) || !(await stat(path)).isFile())
+  const info = await stat(path);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel) || !info.isFile())
     throw new Error('Artifact must be a regular file inside the task workspace');
+  if (info.size > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds maximum supported size');
   const bytes = await readFile(path);
+  if (bytes.length > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds maximum supported size');
   const digest = hash(bytes),
     dest = blobPath(dataRoot, digest);
   await mkdir(dirname(dest), {
     recursive: true,
   });
+  let existed = false;
   try {
     const fd = await open(dest, 'wx', 0o444);
     try {
@@ -37,8 +56,14 @@ export async function publishArtifact(
     }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    existed = true;
   }
-  if (hash(await readFile(dest)) !== digest) throw new Error('Artifact blob verification failed');
+  if (existed) {
+    const existingInfo = await stat(dest);
+    if (!existingInfo.isFile() || existingInfo.size > MAX_ARTIFACT_BYTES)
+      throw new Error('Artifact blob verification failed');
+    if (hash(await readFile(dest)) !== digest) throw new Error('Artifact blob verification failed');
+  }
   return {
     id: randomUUID(),
     versionId: randomUUID(),
@@ -51,7 +76,12 @@ export async function publishArtifact(
   };
 }
 export async function readArtifact(dataRoot: string, artifact: Artifact): Promise<Buffer> {
-  const bytes = await readFile(blobPath(dataRoot, artifact.sha256));
+  const dest = blobPath(dataRoot, artifact.sha256);
+  const info = await stat(dest);
+  if (!info.isFile()) throw new Error('Artifact blob is not a regular file');
+  if (info.size > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds maximum supported size');
+  const bytes = await readFile(dest);
+  if (bytes.length > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds maximum supported size');
   if (hash(bytes) !== artifact.sha256) throw new Error('Artifact hash mismatch');
   return bytes;
 }

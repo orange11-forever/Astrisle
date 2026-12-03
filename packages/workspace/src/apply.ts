@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
@@ -11,7 +11,7 @@ import type {
   ProjectSnapshot,
   Workspace,
 } from '../../contracts/src/index';
-import type { RuntimeStore } from '../../persistence/src/index';
+import type { RuntimeStore, StoredApplyOperationSummary } from '../../persistence/src/index';
 import { readArtifact, hash } from '../../artifacts/src/index';
 import { assertPlainPath, contained } from '../../executor/src/path-guard';
 import { manifestChanges, readManifest, scanWorkspaceManifest, type Manifest } from './index';
@@ -59,11 +59,24 @@ export class SafeApplyService {
   constructor(private options: { dataRoot: string; store: RuntimeStore; helperPath?: string }) {
     this.helperPath = options.helperPath ?? resolve('dist/helpers/safe-apply.exe');
   }
-  private load(operationId: string): Plan {
-    if (!idPattern.test(operationId)) throw new Error('Unknown writeback operation');
-    const row = this.options.store.applyOperation(operationId);
+  private pruneRollbackPreviews(nowMs = Date.now()): void {
+    for (const [id, entry] of this.rollbackPreviews) {
+      if (nowMs > entry.expires) this.rollbackPreviews.delete(id);
+    }
+  }
+  private validatePlan(
+    row:
+      | {
+          id: string;
+          workspaceId: string;
+          commissionId: string;
+          state: string;
+          data: unknown;
+        }
+      | undefined,
+    workspace: Workspace | undefined,
+  ): Plan {
     const plan = row?.data as Plan | undefined;
-    const workspace = this.options.store.workspaces().find((w) => w.id === row?.workspaceId);
     if (
       !row ||
       !plan ||
@@ -83,15 +96,62 @@ export class SafeApplyService {
       throw new Error('写回记录缺失或损坏，需人工核查');
     return plan;
   }
+  private validateSummary(
+    row: StoredApplyOperationSummary,
+    workspace: Workspace | undefined,
+  ): ApplyOperation | null {
+    if (!row.hasSummary || !row.summary || typeof row.summary !== 'object' || !workspace)
+      return null;
+    const summary = row.summary as Partial<ApplyOperation>;
+    if (
+      !idPattern.test(row.id) ||
+      summary.operationId !== row.id ||
+      summary.workspaceId !== row.workspaceId ||
+      summary.commissionId !== row.commissionId ||
+      summary.status !== row.state ||
+      summary.sourcePath !== workspace.sourcePath ||
+      typeof summary.createdAt !== 'string' ||
+      typeof summary.updatedAt !== 'string' ||
+      typeof summary.message !== 'string' ||
+      !Array.isArray(summary.files) ||
+      !Array.isArray(summary.conflicts) ||
+      typeof summary.canRollback !== 'boolean'
+    )
+      return null;
+    return {
+      operationId: summary.operationId,
+      workspaceId: summary.workspaceId,
+      commissionId: summary.commissionId,
+      sourcePath: summary.sourcePath,
+      status: summary.status as ApplyStatus,
+      createdAt: summary.createdAt,
+      updatedAt: summary.updatedAt,
+      message: summary.message,
+      files: summary.files,
+      conflicts: summary.conflicts,
+      canRollback: summary.canRollback,
+    };
+  }
+  private load(operationId: string): Plan {
+    if (!idPattern.test(operationId)) throw new Error('Unknown writeback operation');
+    const row = this.options.store.applyOperation(operationId);
+    const workspace = this.options.store.workspaces().find((w) => w.id === row?.workspaceId);
+    return this.validatePlan(row, workspace);
+  }
   private save(plan: Plan) {
     plan.updatedAt = now();
-    this.options.store.putApplyOperation({
-      id: plan.operationId,
-      workspaceId: plan.workspace.id,
-      commissionId: plan.commissionId,
-      state: plan.status,
-      data: plan,
-    });
+    const summary = this.public(plan);
+    this.options.store.putApplyOperation(
+      {
+        id: plan.operationId,
+        workspaceId: plan.workspace.id,
+        commissionId: plan.commissionId,
+        state: plan.status,
+        data: plan,
+        summary,
+      },
+      summary,
+    );
   }
   private public(plan: Plan): ApplyOperation {
     return {
@@ -108,24 +168,48 @@ export class SafeApplyService {
       canRollback: plan.native?.canRollback ?? false,
     };
   }
+  private corruptOperation(
+    row: { id: string; commissionId: string },
+    workspaceId: string,
+  ): ApplyOperation {
+    return {
+      operationId: row.id,
+      workspaceId,
+      commissionId: row.commissionId,
+      sourcePath: '',
+      status: 'unknown',
+      createdAt: '',
+      updatedAt: '',
+      message: '写回记录损坏，请保留备份并人工核查。',
+      files: [],
+      conflicts: ['记录无法读取'],
+      canRollback: false,
+    };
+  }
   list(workspaceId: string): ApplyOperation[] {
-    return this.options.store.applyOperations(workspaceId).map((row) => {
+    const workspace = this.options.store.workspaces().find((w) => w.id === workspaceId);
+    return this.options.store.applyOperationSummaries(workspaceId).map((row) => {
       try {
-        return this.public(this.load(row.id));
+        if (row.hasSummary) {
+          const valid = this.validateSummary(row, workspace);
+          if (valid) return valid;
+          return this.corruptOperation(row, workspaceId);
+        }
+        if (!idPattern.test(row.id)) return this.corruptOperation(row, workspaceId);
+        return this.public(
+          this.validatePlan(
+            {
+              id: row.id,
+              workspaceId: row.workspaceId,
+              commissionId: row.commissionId,
+              state: row.state,
+              data: row.data,
+            },
+            workspace,
+          ),
+        );
       } catch {
-        return {
-          operationId: row.id,
-          workspaceId,
-          commissionId: row.commissionId,
-          sourcePath: '',
-          status: 'unknown',
-          createdAt: '',
-          updatedAt: '',
-          message: '写回记录损坏，请保留备份并人工核查。',
-          files: [],
-          conflicts: ['记录无法读取'],
-          canRollback: false,
-        };
+        return this.corruptOperation(row, workspaceId);
       }
     });
   }
@@ -141,6 +225,7 @@ export class SafeApplyService {
     return directory;
   }
   binding(previewId: string) {
+    this.pruneRollbackPreviews();
     const rollback = this.rollbackPreviews.get(previewId);
     const plan = this.load(rollback?.planId ?? previewId);
     return {
@@ -189,6 +274,8 @@ export class SafeApplyService {
   }
   async prepare(snapshot: ProjectSnapshot): Promise<ApplyPreview> {
     const workspace = snapshot.workspace;
+    let createdDirectory: string | null = null;
+    let committed = false;
     try {
       const baseline = await readManifest(join(dirname(workspace.workPath), 'baseline.json'));
       const candidate = await scanWorkspaceManifest(workspace.workPath, workspace.id);
@@ -234,6 +321,7 @@ export class SafeApplyService {
         directory = join(this.options.dataRoot, 'apply-operations', operationId);
       await assertPlainPath(directory, true);
       await mkdir(join(directory, 'candidates'), { recursive: true });
+      createdDirectory = directory;
       const files: Plan['files'] = [];
       let bytesTotal = 0;
       for (const [index, change] of changes.entries()) {
@@ -300,6 +388,7 @@ export class SafeApplyService {
         message: '已准备当前验收版本，尚未写入原项目。',
       };
       this.save(plan);
+      committed = true;
       return {
         operationId,
         sourcePath: workspace.sourcePath,
@@ -311,6 +400,10 @@ export class SafeApplyService {
       };
     } catch (error) {
       return this.refused(workspace, error instanceof Error ? error.message : '无法准备写回预览');
+    } finally {
+      if (createdDirectory && !committed) {
+        await rm(createdDirectory, { recursive: true, force: true }).catch(() => {});
+      }
     }
   }
   private async updateBaseline(plan: Plan, restoring: boolean) {
@@ -334,6 +427,7 @@ export class SafeApplyService {
   async execute(previewId: string, snapshot: ProjectSnapshot): Promise<CommandResult> {
     let plan: Plan;
     const rollback = this.rollbackPreviews.get(previewId);
+    this.pruneRollbackPreviews();
     try {
       plan = this.load(rollback?.planId ?? previewId);
     } catch (error) {
@@ -525,6 +619,7 @@ export class SafeApplyService {
       };
     const previewId = randomUUID(),
       expires = Date.now() + 5 * 60000;
+    this.pruneRollbackPreviews();
     this.rollbackPreviews.set(previewId, { planId: operationId, expires, inspectionToken });
     return {
       operationId: previewId,
@@ -554,7 +649,7 @@ export class SafeApplyService {
     };
   }
   private hasLaterOperation(plan: Plan): boolean {
-    const operations = this.options.store.applyOperations(plan.workspace.id);
+    const operations = this.options.store.applyOperationSummaries(plan.workspace.id);
     const index = operations.findIndex((row) => row.id === plan.operationId);
     return operations
       .slice(0, index)

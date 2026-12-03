@@ -17,7 +17,8 @@ export function runWindowsProcess(
       [],
       { cwd: options.cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
     );
-    let output = Buffer.alloc(0),
+    const outputChunks: Buffer[] = [];
+    let outputBytes = 0,
       pending = '',
       rootPid: number | undefined;
     let reason: string | undefined,
@@ -56,7 +57,7 @@ export function runWindowsProcess(
       reason ??= receipt?.reason;
       if (!confirmed) reason ??= 'supervisor_failed';
       resolve({
-        output: output.toString('utf8'),
+        output: Buffer.concat(outputChunks, outputBytes).toString('utf8'),
         exitCode: confirmed ? receipt!.exitCode : null,
         stopStatus: confirmed ? (reason ? 'stopped' : 'not_requested') : 'outcome_unknown',
         reason,
@@ -87,8 +88,12 @@ export function runWindowsProcess(
     const timeout = setTimeout(() => stop('timeout'), options.timeoutMs);
     options.signal.addEventListener('abort', abort, { once: true });
     const append = (bytes: Buffer) => {
-      const available = limit - output.length;
-      if (available > 0) output = Buffer.concat([output, bytes.subarray(0, available)]);
+      const available = limit - outputBytes;
+      if (available > 0) {
+        const slice = bytes.length > available ? bytes.subarray(0, available) : bytes;
+        outputChunks.push(slice);
+        outputBytes += slice.length;
+      }
       if (bytes.length > available) stop('output_limit');
     };
     const validPid = (value: unknown): value is number =>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -187,7 +187,7 @@ function addTree(parts: THREE.BufferGeometry[], palette: Palette, position: V3, 
   });
 }
 
-export function IslandTree({
+export const IslandTree = memo(function IslandTree({
   position,
   scale = 1,
   palette,
@@ -207,7 +207,7 @@ export function IslandTree({
       <meshStandardMaterial vertexColors roughness={0.95} />
     </mesh>
   );
-}
+});
 
 function addFlowers(
   parts: THREE.BufferGeometry[],
@@ -401,7 +401,7 @@ function addPondGarden(parts: THREE.BufferGeometry[], palette: Palette) {
   }
 }
 
-export function Pennant({
+export const Pennant = memo(function Pennant({
   position,
   palette,
   reduced = false,
@@ -444,7 +444,7 @@ export function Pennant({
       </mesh>
     </group>
   );
-}
+});
 
 function pointOnCliff(cliff: THREE.Mesh, ray: THREE.Raycaster, bearing: number, height: number) {
   const x = Math.cos(bearing);
@@ -624,7 +624,7 @@ function observatorySurfaces() {
   };
 }
 
-function ObservatoryDeck({
+const ObservatoryDeck = memo(function ObservatoryDeck({
   lampStrength,
   onVisit,
 }: {
@@ -666,20 +666,20 @@ function ObservatoryDeck({
           roughness={0.45}
         />
       </mesh>
-      {[observatoryLampBases[1]!, observatoryLampBases[3]!].map(([x, y, z]) => (
-        <pointLight
-          key={z}
-          position={[x, y + 0.32, z]}
-          color="#ffc186"
-          visible={lampStrength > 0}
-          intensity={lampStrength * 0.72}
-          distance={1.8}
-          decay={2}
-        />
-      ))}
+      {lampStrength > 0 &&
+        [observatoryLampBases[1]!, observatoryLampBases[3]!].map(([x, y, z]) => (
+          <pointLight
+            key={z}
+            position={[x, y + 0.32, z]}
+            color="#ffc186"
+            intensity={lampStrength * 0.72}
+            distance={1.8}
+            decay={2}
+          />
+        ))}
     </group>
   );
-}
+});
 
 function landscapeSurface(palette: Palette, cliff: THREE.Mesh): Surface {
   const parts = [cliff.geometry];
@@ -1044,7 +1044,7 @@ function mineralSurface(cliff: THREE.Mesh, palette: Palette): Surface {
   return finishSurface(parts);
 }
 
-export function IslandLandscape({
+export const IslandLandscape = memo(function IslandLandscape({
   workspaceId,
   themeId,
   reduced,
@@ -1106,4 +1106,4 @@ export function IslandLandscape({
       <TeaGardenDressing />
     </group>
   );
-}
+});

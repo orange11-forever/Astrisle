@@ -2,19 +2,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  readFile,
-  rm,
-  writeFile,
-  rename,
-  link,
-  symlink,
-} from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, readFile, rm, writeFile, rename, link, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const hash = (data: string) => createHash('sha256').update(data).digest('hex');
 const binary = path.resolve('dist/helpers/safe-apply.exe');
@@ -34,7 +24,7 @@ type Result = {
 type Request = Record<string, unknown>;
 
 async function scenario(count = 2) {
-  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'astrisle-winfs-')));
+  const dir = await createCanonicalTempDir('astrisle-winfs-');
   roots.push(dir);
   const sourceRoot = path.join(dir, 'source');
   const operationDirectory = path.join(dir, 'operation');
@@ -127,9 +117,7 @@ const recover = async (request: Request, action = 'inspect') => {
 describe.skipIf(process.platform !== 'win32')('native NTFS safe apply', () => {
   beforeAll(async () => {
     execFileSync(process.execPath, ['scripts/build-safe-apply.mjs'], { windowsHide: true });
-    const fixtureRoot = await realpath(
-      await mkdtemp(path.join(os.tmpdir(), 'astrisle-winfs-fixture-')),
-    );
+    const fixtureRoot = await createCanonicalTempDir('astrisle-winfs-fixture-');
     roots.push(fixtureRoot);
     fixtureBinary = path.join(fixtureRoot, 'safe-apply-test.exe');
     execFileSync(

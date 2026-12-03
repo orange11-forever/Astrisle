@@ -18,12 +18,14 @@ import type {
   DailyNewsSettings,
   NewWorkspaceInput,
   PartnerDialogueInput,
+  PartnerDialogueRecord,
   PartnerDialogueReply,
   ProjectSnapshot,
   RuntimeOptions,
   Scope,
   SubmitInput,
   Task,
+  TokenUsage,
   ToolDefinition,
   Workspace,
 } from '../../contracts/src/index';
@@ -45,6 +47,7 @@ import { SafeApplyService } from '../../workspace/src/apply';
 import { GitDeliveryService } from '../../workspace/src/git-delivery';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from '../../contracts/src/git-delivery';
 import { assertPlainPath } from '../../executor/src/path-guard';
+import { redact } from '../../executor/src/process';
 import { complete, validateArguments, type Call, type Message } from './provider';
 import { createGitHubSkillTools, createPlanTool, runtimeTools } from './tools';
 import {
@@ -102,6 +105,7 @@ export interface RuntimeService {
     input: PartnerDialogueInput,
     displayNames?: Record<string, string>,
   ): Promise<PartnerDialogueReply>;
+  getPartnerDialogue(commissionId: string, partnerId: string): Promise<PartnerDialogueRecord[]>;
   control(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<CommandResult>;
   updateBudget(id: string, budget: Budget, expectedBudgetRevision: number): Promise<CommandResult>;
   answer(requestId: string, answer: string, approve?: boolean): Promise<CommandResult>;
@@ -125,6 +129,157 @@ export interface RuntimeService {
 const now = () => new Date().toISOString();
 const webSourcesUnverified = 'web_sources_unverified';
 const safelyInterruptibleCalls = new Set(['model', 'plan', githubSkillCallKind]);
+const MAX_TOOL_RESULT_CHARS = 32_768;
+const MAX_CONTEXT_CHARS = 120_000;
+const COMPACT_TOOL_HEAD_CHARS = 600;
+const TOOL_OUTPUT_TRUNCATED_MARKER = '\n[tool output truncated for model context]\n';
+const PRESERVED_TOOL_KEYS = [
+  'ok',
+  'code',
+  'evidenceId',
+  'artifactId',
+  'versionId',
+  'sha256',
+  'requestId',
+  'verdict',
+] as const;
+const PRESERVED_TOOL_ARRAY_KEYS = ['expectedVersionIds', 'inputVersionIds'] as const;
+
+function redactString(text: string, extraSecrets?: readonly string[]): string {
+  let cleaned = redact(text, extraSecrets);
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret.length >= 8) cleaned = cleaned.replaceAll(secret, '[REDACTED]');
+    }
+  }
+  return cleaned;
+}
+
+function redactValue<T>(value: T, extraSecrets?: readonly string[], depth = 0): T {
+  if (depth > 12 || value === null || value === undefined) return value;
+  if (typeof value === 'string') return redactString(value, extraSecrets) as T;
+  if (Array.isArray(value))
+    return value.map((item) => redactValue(item, extraSecrets, depth + 1)) as T;
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>))
+      out[key] = redactValue(item, extraSecrets, depth + 1);
+    return out as T;
+  }
+  return value;
+}
+
+function extractPreservedToolFields(value: unknown): Record<string, unknown> {
+  const preserved: Record<string, unknown> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return preserved;
+  const record = value as Record<string, unknown>;
+  for (const key of PRESERVED_TOOL_KEYS) {
+    const item = record[key];
+    if (typeof item === 'boolean' || (typeof item === 'string' && item.length <= 256)) {
+      preserved[key] = item;
+    }
+  }
+  for (const key of PRESERVED_TOOL_ARRAY_KEYS) {
+    const item = record[key];
+    if (Array.isArray(item)) preserved[key] = item.slice(0, 64);
+  }
+  return preserved;
+}
+
+function serializeToolResultForModel(output: unknown, maxChars = MAX_TOOL_RESULT_CHARS): string {
+  const serialized = JSON.stringify(output);
+  if (serialized.length <= maxChars) return serialized;
+  const preserved = extractPreservedToolFields(output);
+  const rawText =
+    output &&
+    typeof output === 'object' &&
+    !Array.isArray(output) &&
+    typeof (output as Record<string, unknown>).output === 'string'
+      ? ((output as Record<string, unknown>).output as string)
+      : serialized;
+  const overhead = JSON.stringify({
+    ...preserved,
+    truncated: true,
+    output: TOOL_OUTPUT_TRUNCATED_MARKER,
+  }).length;
+  let budget = Math.max(256, maxChars - overhead - 128);
+  while (budget >= 64) {
+    const headLen = Math.floor(budget * 0.6);
+    const tailLen = Math.max(0, budget - headLen);
+    const head = rawText.slice(0, headLen);
+    const tail = tailLen > 0 ? rawText.slice(-tailLen) : '';
+    const candidate = JSON.stringify({
+      ...preserved,
+      truncated: true,
+      output: `${head}${TOOL_OUTPUT_TRUNCATED_MARKER}${tail}`,
+    });
+    if (candidate.length <= maxChars) return candidate;
+    budget = Math.floor(budget * 0.75);
+  }
+  return JSON.stringify({ ...preserved, truncated: true });
+}
+
+function messagesCharLength(messages: readonly Message[]): number {
+  let total = 0;
+  for (const m of messages) {
+    total += m.content.length;
+    if (m.calls?.length) total += JSON.stringify(m.calls).length;
+  }
+  return total;
+}
+
+function compactMessagesForContext(
+  messages: Message[],
+  maxTotalChars = MAX_CONTEXT_CHARS,
+  headChars = COMPACT_TOOL_HEAD_CHARS,
+): void {
+  if (messagesCharLength(messages) <= maxTotalChars) return;
+  const cutoff = Math.max(0, messages.length - 6);
+  for (let i = 0; i < cutoff; i++) {
+    const m = messages[i];
+    if (m.role !== 'tool') continue;
+    if (m.content.length <= headChars + 256) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(m.content);
+    } catch {
+      parsed = undefined;
+    }
+    const preserved = extractPreservedToolFields(parsed);
+    const sourceText =
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as Record<string, unknown>).output === 'string'
+        ? ((parsed as Record<string, unknown>).output as string)
+        : m.content;
+    m.content = JSON.stringify({
+      ...preserved,
+      compacted: true,
+      summary: sourceText.slice(0, headChars),
+    });
+    if (messagesCharLength(messages) <= maxTotalChars) break;
+  }
+}
+
+function hasTaintedUpstream(snapshot: ProjectSnapshot, taskId: string): boolean {
+  const byId = new Map(snapshot.tasks.map((t) => [t.id, t]));
+  const start = byId.get(taskId);
+  if (!start) return false;
+  const visited = new Set<string>([taskId]);
+  const queue = [...start.dependencies, ...(start.replacesTaskId ? [start.replacesTaskId] : [])];
+  while (queue.length) {
+    const currentId = queue.shift()!;
+    if (visited.has(currentId)) continue;
+    visited.add(currentId);
+    const current = byId.get(currentId);
+    if (!current) continue;
+    if (current.externalSkillTainted) return true;
+    for (const dep of current.dependencies) queue.push(dep);
+    if (current.replacesTaskId) queue.push(current.replacesTaskId);
+  }
+  return false;
+}
 function executionEnvironment(scope: Scope, gitDeliveryRequested = false) {
   return {
     platform: process.platform,
@@ -229,6 +384,7 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
     submit: command(runtime.submit),
     snapshot: command(runtime.snapshot),
     askPartner: command(runtime.askPartner),
+    getPartnerDialogue: command(runtime.getPartnerDialogue),
     control: command(runtime.control),
     updateBudget: command(runtime.updateBudget),
     answer: command(runtime.answer),
@@ -332,6 +488,9 @@ class Runtime implements RuntimeService {
   private closed = false;
   private dialogueShutdown = new AbortController();
   private activeSince = new Map<string, number>();
+  private activeMeta = new Map<string, { activeMs: number; maxMinutes: number }>();
+  private lastApiKey = '';
+  private githubSkillClient: GitHubSkillClient;
   private budgetTimer: ReturnType<typeof setInterval>;
   constructor(private options: RuntimeOptions) {
     this.ownership = new RuntimeOwnership(options.dataRoot);
@@ -348,6 +507,7 @@ class Runtime implements RuntimeService {
         store: this.store,
         helperPath: options.applyHelperPath,
       });
+      this.githubSkillClient = new GitHubSkillClient(options.githubSkillFetch);
       this.dailyNews = new DailyNewsScheduler(this.store, () => this.options.getCredentials());
       this.budgetTimer = setInterval(() => this.checkpointBudgets(), 1000);
       this.budgetTimer.unref();
@@ -371,7 +531,22 @@ class Runtime implements RuntimeService {
       const uncertain = calls.filter(
         (call) => !safelyInterruptibleCalls.has(call.request.kind ?? ''),
       );
-      if (['accepted', 'cancelled'].includes(snapshot.commission.status)) continue;
+      if (['accepted', 'cancelled', 'failed'].includes(snapshot.commission.status)) {
+        const runningCalls = calls.filter((call) => call.state === 'running');
+        if (runningCalls.length) {
+          this.store.transaction(() => {
+            for (const call of runningCalls) {
+              this.store.interruptCall(
+                call.id,
+                safelyInterruptibleCalls.has(call.request.kind ?? '')
+                  ? 'interrupted'
+                  : 'outcome_unknown',
+              );
+            }
+          });
+        }
+        continue;
+      }
       if (
         ['active', 'cancelling'].includes(snapshot.commission.status) ||
         calls.length ||
@@ -475,9 +650,16 @@ class Runtime implements RuntimeService {
     if (this.activeSince.has(s.commission.id)) this.activeSince.set(s.commission.id, Date.now());
   }
   private syncClock(s: ProjectSnapshot): void {
-    if (s.commission.status !== 'active') this.activeSince.delete(s.commission.id);
-    else if (!this.activeSince.has(s.commission.id))
-      this.activeSince.set(s.commission.id, Date.now());
+    if (s.commission.status !== 'active') {
+      this.activeSince.delete(s.commission.id);
+      this.activeMeta.delete(s.commission.id);
+    } else {
+      this.activeMeta.set(s.commission.id, {
+        activeMs: s.commission.activeMilliseconds ?? 0,
+        maxMinutes: s.commission.budget.maxMinutes,
+      });
+      if (!this.activeSince.has(s.commission.id)) this.activeSince.set(s.commission.id, Date.now());
+    }
   }
   private markBudgetPaused(s: ProjectSnapshot): void {
     s.commission.status = 'paused';
@@ -486,26 +668,68 @@ class Runtime implements RuntimeService {
   }
   private checkpointBudgets(): void {
     if (this.closing || this.closed) return;
-    for (const id of this.activeSince.keys()) {
-      let paused = false;
-      const s = this.store.transaction(() => {
-        const s = this.store.get(id);
-        this.settleTime(s);
-        // Step limits are checked at request boundaries; a reserved final turn may finish.
-        if (
-          s.commission.status === 'active' &&
-          s.commission.activeMilliseconds! >= s.commission.budget.maxMinutes * 60000 &&
-          ![...this.running.values()].some((run) => run.commissionId === id)
-        ) {
-          this.markBudgetPaused(s);
-          paused = true;
-        }
-        this.store.save(s);
-        return s;
-      });
-      this.syncClock(s);
-      if (paused) this.emit(s);
+    for (const id of [...this.activeSince.keys()]) {
+      const since = this.activeSince.get(id);
+      const meta = this.activeMeta.get(id);
+      if (since === undefined || !meta) continue;
+      const nowMs = Date.now();
+      const elapsed = meta.activeMs + Math.max(0, nowMs - since);
+      const expired =
+        elapsed >= meta.maxMinutes * 60000 &&
+        ![...this.running.values()].some((run) => run.commissionId === id);
+      if (expired) {
+        let paused = false;
+        const s = this.store.transaction(() => {
+          const s = this.store.get(id);
+          this.settleTime(s);
+          // Step limits are checked at request boundaries; a reserved final turn may finish.
+          if (
+            s.commission.status === 'active' &&
+            s.commission.activeMilliseconds! >= s.commission.budget.maxMinutes * 60000 &&
+            ![...this.running.values()].some((run) => run.commissionId === id)
+          ) {
+            this.markBudgetPaused(s);
+            paused = true;
+          }
+          this.store.save(s);
+          return s;
+        });
+        this.syncClock(s);
+        if (paused) this.emit(s);
+      } else if (elapsed > meta.activeMs) {
+        this.store.updateActiveMs(id, elapsed);
+        this.activeSince.set(id, nowMs);
+        this.activeMeta.set(id, { ...meta, activeMs: elapsed });
+      }
     }
+  }
+  private rememberCredentials(settings: { apiKey?: string } | null | undefined): void {
+    if (settings?.apiKey) this.lastApiKey = settings.apiKey;
+  }
+  private extraSecrets(apiKey?: string): readonly string[] | undefined {
+    const secrets = [apiKey, this.lastApiKey].filter(
+      (value): value is string => typeof value === 'string' && value.length >= 8,
+    );
+    return secrets.length ? [...new Set(secrets)] : undefined;
+  }
+  private recordTokenUsage(id: string, usage: TokenUsage | undefined): void {
+    if (!usage || this.closed) return;
+    const s = this.store.transaction(() => {
+      const s = this.store.get(id);
+      const prev = s.commission.tokenUsage;
+      const cached =
+        prev?.cachedTokens !== undefined || usage.cachedTokens !== undefined
+          ? (prev?.cachedTokens ?? 0) + (usage.cachedTokens ?? 0)
+          : undefined;
+      s.commission.tokenUsage = {
+        inputTokens: (prev?.inputTokens ?? 0) + usage.inputTokens,
+        outputTokens: (prev?.outputTokens ?? 0) + usage.outputTokens,
+        ...(cached !== undefined ? { cachedTokens: cached } : {}),
+      };
+      this.store.save(s);
+      return s;
+    });
+    this.emit(s);
   }
   private reserveStep(id: string, callId: string, taskId?: string): boolean {
     let reserved = false;
@@ -591,6 +815,7 @@ class Runtime implements RuntimeService {
   }
   async bootstrap(): Promise<Bootstrap> {
     const p = await this.options.getCredentials();
+    this.rememberCredentials(p);
     return {
       workspaces: this.store.workspaces(),
       commissions: this.store.commissions(),
@@ -908,6 +1133,13 @@ class Runtime implements RuntimeService {
     if (operations.length) s.applyOperations = operations;
     return s;
   }
+  async getPartnerDialogue(
+    commissionId: string,
+    partnerId: string,
+  ): Promise<PartnerDialogueRecord[]> {
+    if (!this.store.findProject(commissionId)) throw dialogueError('commission_not_found');
+    return this.store.getPartnerDialogue(commissionId, partnerId);
+  }
   async askPartner(
     input: PartnerDialogueInput,
     displayNames?: Record<string, string>,
@@ -917,14 +1149,31 @@ class Runtime implements RuntimeService {
     if (!snapshot) throw dialogueError('commission_not_found');
     const partner = snapshot.agents.find(({ id }) => id === input.partnerId && id !== 'user');
     if (!partner) throw dialogueError('partner_unavailable');
-    return answerPartnerQuestion(
+    const reply = await answerPartnerQuestion(
       snapshot,
       partner,
       input,
-      () => this.options.getCredentials(),
+      async () => {
+        const settings = await this.options.getCredentials();
+        this.rememberCredentials(settings);
+        return settings;
+      },
       this.dialogueShutdown.signal,
       displayNames,
     );
+    if (!this.closed && !this.dialogueShutdown.signal.aborted) {
+      this.store.transaction(() => {
+        const existing = this.store.getPartnerDialogue(input.commissionId, input.partnerId);
+        const record: PartnerDialogueRecord = {
+          id: randomUUID(),
+          question: redactString(input.question, this.extraSecrets()),
+          ...reply,
+          createdAt: now(),
+        };
+        this.store.savePartnerDialogue(input.commissionId, input.partnerId, [...existing, record]);
+      });
+    }
+    return reply;
   }
   subscribe(listener: (snapshot: ProjectSnapshot) => void): () => void {
     this.listeners.add(listener);
@@ -1477,6 +1726,7 @@ class Runtime implements RuntimeService {
   }
   async testProvider(): Promise<CommandResult> {
     const settings = await this.options.getCredentials();
+    this.rememberCredentials(settings);
     if (!settings) return result(false, 'Configure a provider first', 'provider_missing');
     try {
       await complete(
@@ -1492,11 +1742,12 @@ class Runtime implements RuntimeService {
       );
       return result(true, 'Provider responded successfully');
     } catch (e) {
-      return result(false, this.safeError(e), 'provider_error');
+      return result(false, this.safeError(e, settings.apiKey), 'provider_error');
     }
   }
-  private safeError(e: unknown): string {
-    return e instanceof Error ? e.message.slice(0, 1000) : 'Operation failed';
+  private safeError(e: unknown, apiKey?: string): string {
+    const raw = e instanceof Error ? e.message : 'Operation failed';
+    return redactString(raw, this.extraSecrets(apiKey)).slice(0, 1000);
   }
   private kick(id: string): void {
     if (this.closing) return;
@@ -1601,6 +1852,7 @@ class Runtime implements RuntimeService {
     this.launch(`plan:${id}`, id, async (signal) => {
       try {
         const settings = await this.options.getCredentials();
+        this.rememberCredentials(settings);
         if (!settings) {
           this.change(
             id,
@@ -1655,8 +1907,9 @@ class Runtime implements RuntimeService {
           let response;
           try {
             response = await complete(settings, messages, [planTool], signal);
+            this.recordTokenUsage(id, response.usage);
           } catch (error) {
-            this.store.endCall(runId, { ok: false, error: this.safeError(error) });
+            this.store.endCall(runId, { ok: false, error: this.safeError(error, settings.apiKey) });
             throw error;
           }
           try {
@@ -1837,12 +2090,22 @@ class Runtime implements RuntimeService {
     }
     if (reworkBase && !initial.events.some((e) => e.type === 'task_inputs' && e.taskId === taskId))
       await pin(reworkBase);
+    const partner = initial.agents.find((agent) => agent.id === task.agentId);
+    const skillAuthorization = githubSkillAuthorization(partner, initial.commission.scope);
+    const skillCalls = this.store.taskGitHubSkillCalls(id, taskId);
+    const appliedSkills = activeGitHubSkills(skillCalls);
+    let inheritedTaint =
+      Boolean(task.externalSkillTainted) ||
+      appliedSkills.length > 0 ||
+      hasTaintedUpstream(initial, task.id);
     this.change(
       id,
       'task_inputs',
       'Pinned current input artifact versions',
       (s) => {
-        s.tasks.find((t) => t.id === taskId)!.inputVersions = inputs.map((a) => a.versionId);
+        const currentTask = s.tasks.find((t) => t.id === taskId)!;
+        currentTask.inputVersions = inputs.map((a) => a.versionId);
+        if (inheritedTaint) currentTask.externalSkillTainted = true;
       },
       {
         taskId,
@@ -1850,10 +2113,6 @@ class Runtime implements RuntimeService {
     );
     const evidence = initial.evidence.filter((e) => e.taskId === taskId);
     const answerTaskIds = previousTaskIds(initial, task).add(taskId);
-    const partner = initial.agents.find((agent) => agent.id === task.agentId);
-    const skillAuthorization = githubSkillAuthorization(partner, initial.commission.scope);
-    const skillCalls = this.store.taskGitHubSkillCalls(id, taskId);
-    const appliedSkills = activeGitHubSkills(skillCalls);
     const approvedSourceUrls = new Set(
       [...inputs, ...reworkOutputs, ...priorSourcedArtifacts].flatMap(
         (artifact) => artifact.webSources?.map(({ url }) => url) ?? [],
@@ -1907,7 +2166,8 @@ class Runtime implements RuntimeService {
               initial.commission.scope,
               initial.commission.gitDeliveryRequested,
             ),
-            allowProcess: initial.commission.scope.allowProcess && !appliedSkills.length,
+            allowProcess:
+              initial.commission.scope.allowProcess && !appliedSkills.length && !inheritedTaint,
           },
           capabilities: await this.options.executor.capabilities(),
           inputs,
@@ -1951,36 +2211,43 @@ class Runtime implements RuntimeService {
           grantedTool(tool, initial.commission.scope),
       );
     const definitions = () => [
-      ...executorDefinitions.filter(
-        (tool) =>
-          !appliedSkills.length ||
-          (tool.effect !== 'process' &&
-            (tool.effect !== 'network' ||
-              (tool.name === 'web_read' && approvedSourceUrls.size > 0))),
-      ),
+      ...executorDefinitions.filter((tool) => {
+        if ((appliedSkills.length > 0 || inheritedTaint) && tool.effect === 'process') return false;
+        if (
+          appliedSkills.length > 0 &&
+          tool.effect === 'network' &&
+          !(tool.name === 'web_read' && approvedSourceUrls.size > 0)
+        )
+          return false;
+        return true;
+      }),
       ...runtimeTools,
       ...skillTools,
     ];
+    let proseNudges = 0;
     while (!signal.aborted) {
       const s = this.store.get(id);
       if (s.commission.status !== 'active') return;
       const current = s.tasks.find((t) => t.id === taskId)!;
       if (current.status !== 'running') return;
       const settings = await this.options.getCredentials();
+      this.rememberCredentials(settings);
       if (!settings) throw new Error('Provider is not configured');
       const callId = randomUUID();
       signal.throwIfAborted();
       if (!this.reserveStep(id, callId, taskId)) return;
+      compactMessagesForContext(messages);
       let response;
       try {
         response = await complete(settings, messages, definitions(), signal);
         this.store.endCall(callId, {
           ok: true,
         });
+        this.recordTokenUsage(id, response.usage);
       } catch (e) {
         this.store.endCall(callId, {
           ok: false,
-          error: this.safeError(e),
+          error: this.safeError(e, settings.apiKey),
         });
         throw e;
       }
@@ -1991,8 +2258,21 @@ class Runtime implements RuntimeService {
         calls: response.calls,
         native: response.native,
       });
-      if (!response.calls.length)
+      if (!response.calls.length) {
+        if (proseNudges < 2) {
+          proseNudges++;
+          messages.push({
+            role: 'user',
+            content:
+              task.kind === 'review'
+                ? 'Do not reply with prose alone. Call a registered inspection tool or finish your review with submit_review.'
+                : 'Do not reply with prose alone. Invoke a registered tool to continue work, publish deliverables with submit_artifact, or finish with complete_task.',
+          });
+          continue;
+        }
         throw new Error('Model stopped without completing the task through a registered tool');
+      }
+      proseNudges = 0;
       for (const call of response.calls) {
         signal.throwIfAborted();
         if (this.store.get(id).tasks.find((t) => t.id === taskId)!.status !== 'running') break;
@@ -2004,18 +2284,21 @@ class Runtime implements RuntimeService {
           if (skillTools.some((tool) => tool.name === call.name)) {
             const outcome = await this.githubSkillTool(id, taskId, call, signal);
             output = outcome;
-            if ('skill' in outcome && outcome.skill) appliedSkills.push(outcome.skill);
+            if ('skill' in outcome && outcome.skill) {
+              appliedSkills.push(outcome.skill);
+              inheritedTaint = true;
+            }
           } else if (runtimeTools.some((t) => t.name === call.name)) {
             const runId = randomUUID();
             this.store.startCall(runId, id, taskId, {
               kind: 'runtime_tool',
               name: call.name,
-              args: call.args,
+              args: redactValue(call.args, this.extraSecrets()),
               revision: s.commission.revision,
             });
             try {
               output = await this.runtimeTool(id, taskId, workPath, call);
-              this.store.endCall(runId, output);
+              this.store.endCall(runId, redactValue(output, this.extraSecrets()));
             } catch (error) {
               this.store.endCall(runId, {
                 ok: false,
@@ -2052,7 +2335,7 @@ class Runtime implements RuntimeService {
         }
         messages.push({
           role: 'tool',
-          content: JSON.stringify(output),
+          content: serializeToolResultForModel(output),
           callId: call.id,
           name: call.name,
         });
@@ -2122,7 +2405,7 @@ class Runtime implements RuntimeService {
     }
 
     const runId = randomUUID();
-    const client = new GitHubSkillClient(this.options.githubSkillFetch);
+    const client = this.githubSkillClient;
     this.store.startCall(runId, id, taskId, {
       kind: githubSkillCallKind,
       name: call.name,
@@ -2167,6 +2450,8 @@ class Runtime implements RuntimeService {
         summary,
         (s) => {
           this.store.endCall(runId, outcome);
+          const targetTask = s.tasks.find((t) => t.id === taskId);
+          if (targetTask) targetTask.externalSkillTainted = true;
           s.evidence.push({
             id: evidenceId,
             kind: 'note',
@@ -2221,10 +2506,11 @@ class Runtime implements RuntimeService {
             )
           : [];
     const before = await this.pinnedHashes(workPath, pinned);
+    const persistedArgs = redactValue(call.args, this.extraSecrets());
     this.store.startCall(runId, id, taskId, {
       kind: 'tool',
       name: call.name,
-      args: call.args,
+      args: persistedArgs,
       revision: s.commission.revision,
     });
     this.change(
@@ -2318,12 +2604,25 @@ class Runtime implements RuntimeService {
         ? matching.filter((a) => resolve(workPath, source) === resolve(workPath, a.relativePath))
         : [];
     const evidenceId = randomUUID();
+    const persistedOutput = redactValue(output, this.extraSecrets());
+    if (
+      call.name === 'web_read' &&
+      typeof output.metadata?.url === 'string' &&
+      persistedOutput.metadata &&
+      persistedOutput.metadata.url !== output.metadata.url
+    ) {
+      delete persistedOutput.metadata.url;
+    }
     this.change(
       id,
       'tool_finished',
       `${call.name}: ${output.ok ? 'returned successfully' : 'failed'}`,
       (s) => {
-        this.store.endCall(runId, { ...output, evidenceId, inputVersionIds: task.inputVersions });
+        this.store.endCall(runId, {
+          ...persistedOutput,
+          evidenceId,
+          inputVersionIds: task.inputVersions,
+        });
         s.evidence.push({
           id: evidenceId,
           kind: 'tool',
@@ -2331,8 +2630,8 @@ class Runtime implements RuntimeService {
           detail: JSON.stringify({
             runId,
             name: call.name,
-            args: call.args,
-            result: output,
+            args: persistedArgs,
+            result: persistedOutput,
             verifiedInputs: consumed.map((a) => ({ versionId: a.versionId, sha256: a.sha256 })),
             ...(call.name === 'web_read' && { inputVersionIds: task.inputVersions }),
             renderedOutput,
@@ -2962,13 +3261,15 @@ class Runtime implements RuntimeService {
     this.dailyNews.close();
     this.dialogueShutdown.abort();
     for (const run of this.running.values()) run.controller.abort(new Error('Runtime closing'));
-    await Promise.allSettled(pendingCommands);
+    await Promise.allSettled([
+      ...pendingCommands,
+      ...[...this.running.values()].map((r) => r.promise),
+    ]);
     for (const s of this.store.projects())
       if (s.commission.status === 'active')
         this.change(s.commission.id, 'runtime_closing', 'Runtime is stopping safely', (s) => {
           s.commission.status = 'paused';
         });
-    await Promise.allSettled([...this.running.values()].map((r) => r.promise));
     this.closed = true;
     this.listeners.clear();
     this.store.close();

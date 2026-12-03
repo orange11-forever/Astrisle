@@ -18,6 +18,7 @@ const maxSkillBytes = 48 * 1024;
 const maxCandidates = 8;
 const maxRepositoryCandidates = 8;
 const maxRepositoryIndexResults = 24;
+const maxEtagCacheEntries = 128;
 export const githubSkillRepositoryTopics = [
   'agent-skills',
   'skills',
@@ -331,6 +332,8 @@ function hasSkillIdentity(repository: z.infer<typeof indexedRepository>): boolea
 }
 
 export class GitHubSkillClient {
+  private readonly etagCache = new Map<string, { etag: string; data: unknown; bytes: number }>();
+
   constructor(private readonly fetcher: typeof fetch = fetch) {}
 
   async findRepositories(keywords: string[], signal: AbortSignal) {
@@ -342,7 +345,7 @@ export class GitHubSkillClient {
         'is:public',
         'archived:false',
         `stars:>=${GITHUB_SKILL_MIN_STARS}`,
-        'fork:true',
+        'fork:false',
       ].join(' '),
       sort: 'stars',
       order: 'desc',
@@ -492,6 +495,13 @@ export class GitHubSkillClient {
   private async json(path: string, limit: number, signal: AbortSignal): Promise<unknown> {
     signal.throwIfAborted();
     const url = `https://${githubSkillHost}${path}`;
+    const cached = this.etagCache.get(url);
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Astrisle',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(cached ? { 'If-None-Match': cached.etag } : {}),
+    };
     let response: Response;
     try {
       response = await this.fetcher(url, {
@@ -499,11 +509,7 @@ export class GitHubSkillClient {
         credentials: 'omit',
         redirect: 'error',
         signal,
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'Astrisle',
-          'X-GitHub-Api-Version': '2022-11-28',
-        },
+        headers,
       });
     } catch {
       signal.throwIfAborted();
@@ -514,21 +520,28 @@ export class GitHubSkillClient {
       await response.body?.cancel().catch(() => {});
       throw new Error('GitHub skill response came from an unexpected URL');
     }
+    if (response.status === 304 && cached && cached.bytes <= limit) {
+      await response.body?.cancel().catch(() => {});
+      this.etagCache.delete(url);
+      this.etagCache.set(url, cached);
+      return structuredClone(cached.data);
+    }
     if (!response.ok) {
-      const headers = response.headers;
+      const responseHeaders = response.headers;
       const limited =
         response.status === 429 ||
         (response.status === 403 &&
-          (headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after')));
+          (responseHeaders.get('x-ratelimit-remaining') === '0' ||
+            responseHeaders.has('retry-after')));
       if (response.status === 403 && !limited && response.body) {
         const payload = await this.readJson(response.body, 4096, signal).catch(() => undefined);
         signal.throwIfAborted();
-        const message = z.object({ message: z.string() }).safeParse(payload);
+        const message = z.object({ message: z.string() }).safeParse(payload?.data);
         if (message.success && /secondary rate limit/i.test(message.data.message))
-          throw rateLimitError(headers);
+          throw rateLimitError(responseHeaders);
       } else {
         await response.body?.cancel().catch(() => {});
-        if (limited) throw rateLimitError(headers);
+        if (limited) throw rateLimitError(responseHeaders);
       }
       if (response.status === 404)
         throw new Error(
@@ -540,7 +553,17 @@ export class GitHubSkillClient {
       await response.body?.cancel().catch(() => {});
       throw new Error('GitHub skill response was missing or exceeded its byte limit');
     }
-    return this.readJson(response.body, limit, signal);
+    const { data, bytes } = await this.readJson(response.body, limit, signal);
+    const etag = response.headers.get('etag')?.trim();
+    if (etag && etag.length <= 256) {
+      this.etagCache.delete(url);
+      if (this.etagCache.size >= maxEtagCacheEntries) {
+        const oldest = this.etagCache.keys().next().value;
+        if (oldest !== undefined) this.etagCache.delete(oldest);
+      }
+      this.etagCache.set(url, { etag, data: structuredClone(data), bytes });
+    }
+    return data;
   }
 
   private async readJson(body: ReadableStream<Uint8Array>, limit: number, signal: AbortSignal) {
@@ -561,9 +584,12 @@ export class GitHubSkillClient {
     }
     signal.throwIfAborted();
     try {
-      return JSON.parse(
-        new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total)),
-      );
+      return {
+        data: JSON.parse(
+          new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total)),
+        ),
+        bytes: total,
+      };
     } catch {
       throw new Error('GitHub skill response was not valid JSON');
     }

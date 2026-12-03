@@ -1,5 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Budget, Commission } from '@astrisle/contracts';
+
+function formatTokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2)}M`;
+  if (count >= 10_000) return `${(count / 1_000).toFixed(1)}k`;
+  return count.toLocaleString('zh-CN');
+}
 
 export function BudgetPanel({
   commission,
@@ -13,10 +19,31 @@ export function BudgetPanel({
   onSave: (budget: Budget, revision: number) => Promise<unknown>;
 }) {
   const [edit, setEdit] = useState<{ budget: Budget; revision: number }>();
-  const minutes = (commission.activeMilliseconds ?? 0) / 60000;
+  const baseMs = commission.activeMilliseconds ?? 0;
+  const [extraMs, setExtraMs] = useState(0);
+
+  useEffect(() => {
+    setExtraMs(0);
+    if (commission.status !== 'active') return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      const delta = Date.now() - startedAt;
+      setExtraMs((previous) => {
+        const prevLabel = ((baseMs + previous) / 60000).toFixed(1);
+        const nextLabel = ((baseMs + delta) / 60000).toFixed(1);
+        return prevLabel === nextLabel ? previous : delta;
+      });
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [baseMs, commission.status, commission.updatedAt]);
+
+  const baseMinutes = baseMs / 60000;
+  const minutes = (baseMs + extraMs) / 60000;
   const exhausted =
-    commission.stepsUsed >= commission.budget.maxSteps || minutes >= commission.budget.maxMinutes;
+    commission.stepsUsed >= commission.budget.maxSteps ||
+    baseMinutes >= commission.budget.maxMinutes;
   const editable = commission.status === 'paused';
+  const tokenUsage = commission.tokenUsage;
   return (
     <section aria-label="委托预算">
       <h4>工作预算</h4>
@@ -33,6 +60,16 @@ export function BudgetPanel({
         <dd>
           {reworks} / {commission.budget.maxRework} 轮
         </dd>
+        {tokenUsage && (
+          <>
+            <dt>Token 用量</dt>
+            <dd>
+              输入 {formatTokens(tokenUsage.inputTokens)} · 输出{' '}
+              {formatTokens(tokenUsage.outputTokens)}
+              {tokenUsage.cachedTokens ? ` · 缓存 ${formatTokens(tokenUsage.cachedTokens)}` : ''}
+            </dd>
+          </>
+        )}
       </dl>
       <p className="field-hint">
         步数包含规划和执行请求。时间显示截至最近更新，暂停期间不计时；额度用尽后停止发起新请求。

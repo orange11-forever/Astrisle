@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Bootstrap, Commission, ProjectSnapshot, UserRequest } from '@astrisle/contracts';
+import type {
+  Bootstrap,
+  Commission,
+  ProjectSnapshot,
+  Task,
+  UserRequest,
+} from '@astrisle/contracts';
 import { deriveDockAction, syncBootstrapCommission } from './dock-status';
 
 function makeCommission(overrides: Partial<Commission> = {}): Commission {
@@ -43,9 +49,31 @@ function makeRequest(overrides: Partial<UserRequest> = {}): UserRequest {
   };
 }
 
+function makeTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: 'task-1',
+    commissionId: 'commission-1',
+    agentId: 'mori',
+    title: '撰写季度简报',
+    description: '整理数据并输出简报',
+    kind: 'implement',
+    status: 'running',
+    dependencies: [],
+    criterionIds: ['c1'],
+    inputVersions: [],
+    outputArtifactIds: [],
+    step: '正在写入正文',
+    attempts: 1,
+    createdAt: '2026-11-27T08:01:00.000Z',
+    updatedAt: '2026-11-27T08:05:00.000Z',
+    ...overrides,
+  };
+}
+
 function makeSnapshot(
   commissionOverrides: Partial<Commission> = {},
   requests: UserRequest[] = [],
+  tasks: Task[] = [],
 ): ProjectSnapshot {
   return {
     commission: makeCommission(commissionOverrides),
@@ -57,7 +85,7 @@ function makeSnapshot(
       createdAt: '2026-11-27T08:00:00.000Z',
     },
     agents: [],
-    tasks: [],
+    tasks,
     artifacts: [],
     evidence: [],
     events: [],
@@ -148,6 +176,78 @@ describe('deriveDockAction', () => {
 
     expect(deriveDockAction(makeSnapshot({ status: 'paused', summary: '   ' }))).toEqual({
       summary: '委托已暂停',
+      actionLabel: '查看原因',
+      targetPanel: 'goal',
+    });
+  });
+
+  it('surfaces live progress when commission is active with running tasks', () => {
+    expect(
+      deriveDockAction(
+        makeSnapshot({ status: 'active' }, [], [makeTask({ title: '分析销售数据' })]),
+      ),
+    ).toEqual({
+      summary: '正在进行：分析销售数据',
+      actionLabel: '查看进度',
+      targetPanel: 'tasks',
+    });
+
+    expect(
+      deriveDockAction(makeSnapshot({ status: 'active' }, [], [makeTask({ title: '   ' })])),
+    ).toEqual({
+      summary: '1 项任务正在进行',
+      actionLabel: '查看进度',
+      targetPanel: 'tasks',
+    });
+
+    expect(
+      deriveDockAction(
+        makeSnapshot(
+          { status: 'active' },
+          [],
+          [
+            makeTask({ id: 't1', title: '分析销售数据', status: 'running' }),
+            makeTask({ id: 't2', title: '复核预算表', status: 'running' }),
+            makeTask({ id: 't3', title: '汇总图表', status: 'queued' }),
+          ],
+        ),
+      ),
+    ).toEqual({
+      summary: '2 项任务正在进行',
+      actionLabel: '查看进度',
+      targetPanel: 'tasks',
+    });
+
+    expect(
+      deriveDockAction(makeSnapshot({ status: 'active' }, [], [makeTask({ status: 'queued' })])),
+    ).toBeNull();
+  });
+
+  it('keeps open requests and higher-priority statuses ahead of active running tasks', () => {
+    expect(
+      deriveDockAction(
+        makeSnapshot(
+          { status: 'active' },
+          [makeRequest({ title: '确认导出路径' })],
+          [makeTask({ status: 'running' })],
+        ),
+      ),
+    ).toEqual({
+      summary: '确认导出路径',
+      actionLabel: '去处理（1）',
+      targetPanel: 'requests',
+    });
+
+    expect(
+      deriveDockAction(
+        makeSnapshot(
+          { status: 'paused', summary: '手动暂停' },
+          [],
+          [makeTask({ status: 'running' })],
+        ),
+      ),
+    ).toEqual({
+      summary: '手动暂停',
       actionLabel: '查看原因',
       targetPanel: 'goal',
     });

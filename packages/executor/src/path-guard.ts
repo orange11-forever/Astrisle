@@ -34,7 +34,11 @@ export function validatePath(value: string): void {
         .split(/[\\/]/)
         .some(
           (p) =>
-            p !== '.' && (/[. ]$/.test(p) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(p)),
+            p !== '.' &&
+            (/[. ]$/.test(p) ||
+              /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b2\u00b3\u00b9]|lpt[0-9\u00b2\u00b3\u00b9])(\.|$)/i.test(
+                p,
+              )),
         )
     )
       throw new ToolError('PATH_DENIED', 'Ambiguous Windows path');

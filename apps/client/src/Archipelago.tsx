@@ -1,14 +1,14 @@
 import {
   Component,
   createContext,
+  memo,
   Suspense,
   useContext,
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { ErrorInfo, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -16,15 +16,41 @@ import type { Workspace } from '@astrisle/contracts';
 import { islandAppearance, islandPosition } from './islands';
 import type { IslandThemeId } from './islands';
 import { IslandTree, Pennant } from './IslandLandscape';
+import { createIslandPropBuilder } from './IslandPropGeometry';
 import { CosmicBackdrop, IslandSkyLighting } from './CosmicBackdrop';
 import type { IslandLightMode } from './island-daylight';
 import { useIslandLight } from './use-island-light';
-import { SceneFrameBudget, useSceneActivity } from './render-budget';
+import { SceneActivityProvider, SceneFrameBudget, useSceneActivity } from './render-budget';
 import { useScenePixelRatio } from './render-quality';
 import type { SceneQuality } from './render-quality';
 
 const LabelPortal = createContext<RefObject<HTMLElement> | undefined>(undefined);
-function MiniIsland({
+const miniIslandBushCache = new Map<string, THREE.BufferGeometry>();
+const MINI_ISLAND_BUSH_MATERIAL = new THREE.MeshStandardMaterial({ vertexColors: true });
+
+function getMiniIslandBushesGeometry(lightLeaf: string, flower: string): THREE.BufferGeometry {
+  const key = `${lightLeaf}|${flower}`;
+  let geometry = miniIslandBushCache.get(key);
+  if (!geometry) {
+    const builder = createIslandPropBuilder();
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4;
+      const bush = new THREE.IcosahedronGeometry(1, 0);
+      bush.scale(0.15, 0.13, 0.15);
+      builder.add(bush, [Math.cos(a) * 2.25, 0.2, Math.sin(a) * 2.25], i % 3 ? lightLeaf : flower);
+    }
+    const surface = builder.finish();
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(surface.position, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normal, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(surface.color, 3));
+    geometry.setIndex(new THREE.BufferAttribute(surface.index, 1));
+    miniIslandBushCache.set(key, geometry);
+  }
+  return geometry;
+}
+
+const MiniIsland = memo(function MiniIsland({
   workspace,
   themeId,
   index,
@@ -42,12 +68,19 @@ function MiniIsland({
   onSelect: (id: string) => void;
 }) {
   const palette = useMemo(() => islandAppearance(workspace.id, themeId), [workspace.id, themeId]);
+  const bushesGeometry = useMemo(
+    () => getMiniIslandBushesGeometry(palette.lightLeaf, palette.flower),
+    [palette.lightLeaf, palette.flower],
+  );
   const portal = useContext(LabelPortal);
   const root = useRef<THREE.Group>(null);
+  const baseY = index % 2 ? 0.35 : 0;
+  useEffect(() => {
+    if (root.current) root.current.position.y = baseY;
+  }, [baseY, reduced]);
   useFrame(({ clock }) => {
-    if (root.current)
-      root.current.position.y =
-        (index % 2 ? 0.35 : 0) + (reduced ? 0 : Math.sin(clock.elapsedTime * 0.34 + index) * 0.045);
+    if (reduced || !root.current) return;
+    root.current.position.y = baseY + Math.sin(clock.elapsedTime * 0.34 + index) * 0.045;
   });
   return (
     <group
@@ -111,19 +144,7 @@ function MiniIsland({
         <meshStandardMaterial color={palette.water} roughness={0.2} metalness={0.2} />
       </mesh>
       <Pennant position={[-1.75, 0.08, 0.7]} palette={palette} reduced={reduced} />
-      {Array.from({ length: 9 }, (_, i) => {
-        const a = i * 2.4;
-        return (
-          <mesh
-            key={i}
-            position={[Math.cos(a) * 2.25, 0.2, Math.sin(a) * 2.25]}
-            scale={[0.15, 0.13, 0.15]}
-          >
-            <icosahedronGeometry args={[1, 0]} />
-            <meshStandardMaterial color={i % 3 ? palette.lightLeaf : palette.flower} />
-          </mesh>
-        );
-      })}
+      <mesh geometry={bushesGeometry} material={MINI_ISLAND_BUSH_MATERIAL} dispose={null} />
       <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <torusGeometry args={[2.86, selected ? 0.045 : 0.012, 6, 90]} />
         <meshBasicMaterial
@@ -154,7 +175,7 @@ function MiniIsland({
       </Html>
     </group>
   );
-}
+});
 class OverviewBoundary extends Component<
   {
     children: ReactNode;
@@ -169,10 +190,16 @@ class OverviewBoundary extends Component<
   static getDerivedStateFromError() {
     return { error: true };
   }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[Archipelago] 3D overview render error:', error, info.componentStack);
+  }
   render() {
     return this.state.error ? (
       <div className="island-access-list">
         <p>3D 总览暂时不可用，可以直接选择岛屿。</p>
+        <button type="button" onClick={() => this.setState({ error: false })}>
+          重试加载总览
+        </button>
         {this.props.workspaces.map((w) => (
           <button
             key={w.id}
@@ -191,7 +218,7 @@ class OverviewBoundary extends Component<
     );
   }
 }
-export function Archipelago({
+export const Archipelago = memo(function Archipelago({
   workspaces,
   themeOverrides,
   selectedId,
@@ -233,35 +260,37 @@ export function Archipelago({
           gl={{ antialias: true, powerPreference: 'default' }}
         >
           <SceneFrameBudget reduced={reduced} active={active} />
-          <LabelPortal.Provider value={portal}>
-            <Suspense fallback={null}>
-              <CosmicBackdrop reduced={reduced} light={light} />
-              <IslandSkyLighting light={light} overview />
-              <OrbitControls
-                makeDefault
-                enablePan
-                enableRotate
-                minDistance={12}
-                maxDistance={70}
-                minPolarAngle={0.35}
-                maxPolarAngle={1.25}
-              />
-              {workspaces.map((w, i) => (
-                <MiniIsland
-                  key={w.id}
-                  workspace={w}
-                  themeId={themeOverrides.get(w.id)}
-                  index={i}
-                  count={workspaces.length}
-                  selected={w.id === selectedId}
-                  reduced={reduced}
-                  onSelect={onSelect}
+          <SceneActivityProvider value={active}>
+            <LabelPortal.Provider value={portal}>
+              <Suspense fallback={null}>
+                <CosmicBackdrop reduced={reduced} light={light} />
+                <IslandSkyLighting light={light} overview />
+                <OrbitControls
+                  makeDefault
+                  enablePan
+                  enableRotate
+                  minDistance={12}
+                  maxDistance={70}
+                  minPolarAngle={0.35}
+                  maxPolarAngle={1.25}
                 />
-              ))}
-            </Suspense>
-          </LabelPortal.Provider>
+                {workspaces.map((w, i) => (
+                  <MiniIsland
+                    key={w.id}
+                    workspace={w}
+                    themeId={themeOverrides.get(w.id)}
+                    index={i}
+                    count={workspaces.length}
+                    selected={w.id === selectedId}
+                    reduced={reduced}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </Suspense>
+            </LabelPortal.Provider>
+          </SceneActivityProvider>
         </Canvas>
       </div>
     </OverviewBoundary>
   );
-}
+});

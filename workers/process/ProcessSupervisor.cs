@@ -65,6 +65,20 @@ internal static class ProcessSupervisor
         text.Append('\\', slashes * 2);
         return text.Append('"').ToString();
     }
+    private static bool IsAbsoluteLocalPath(string value)
+    {
+        return !string.IsNullOrEmpty(value) &&
+            Path.IsPathRooted(value) &&
+            value.Length >= 3 &&
+            char.IsLetter(value[0]) &&
+            value[1] == ':' &&
+            (value[2] == '\\' || value[2] == '/');
+    }
+    private static void SignalStop(ManualResetEvent stopEvent, int code)
+    {
+        Interlocked.CompareExchange(ref stopReason, code, 0);
+        try { stopEvent.Set(); } catch (ObjectDisposedException) { }
+    }
     private static Thread Background(ThreadStart action)
     {
         var thread = new Thread(action) { IsBackground = true };
@@ -81,12 +95,13 @@ internal static class ProcessSupervisor
         IntPtr attributes = IntPtr.Zero, handles = IntPtr.Zero, jobs = IntPtr.Zero;
         bool attributesReady = false, created = false, resumed = false;
         PROCESS_INFORMATION process = new PROCESS_INFORMATION();
+        ManualResetEvent stopEvent = new ManualResetEvent(false);
         try
         {
             var line = ReadLine(8 * 1024 * 1024);
             if (line == null) return 0;
             var request = Json.Deserialize<Request>(line);
-            if (request.version != 1 || string.IsNullOrEmpty(request.command) || request.args == null ||
+            if (request.version != 1 || !IsAbsoluteLocalPath(request.command) || request.args == null ||
                 request.timeoutMs < 1 || request.outputLimit < 1 || request.outputLimit > 4 * 1024 * 1024)
                 throw new InvalidDataException("Invalid supervisor request");
             byte[] input = Convert.FromBase64String(request.input ?? "");
@@ -94,14 +109,15 @@ internal static class ProcessSupervisor
                 try {
                     // One stop message or EOF both revoke this process call's lifetime.
                     ReadLine(128);
-                    Interlocked.CompareExchange(ref stopReason, 1, 0);
-                } catch { Interlocked.CompareExchange(ref stopReason, 1, 0); }
+                    SignalStop(stopEvent, 1);
+                } catch { SignalStop(stopEvent, 1); }
             });
 
             job = CreateJobObjectW(IntPtr.Zero, null);
             Check(job != IntPtr.Zero, "CreateJobObject");
             var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            limits.BasicLimitInformation.LimitFlags = 0x2000; // KILL_ON_JOB_CLOSE, no breakaway
+            limits.BasicLimitInformation.LimitFlags = 0x2000 | 0x0008; // KILL_ON_JOB_CLOSE | ACTIVE_PROCESS, no breakaway
+            limits.BasicLimitInformation.ActiveProcessLimit = 64;
             Check(SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(limits)), "SetInformationJobObject");
             var security = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = true };
             Check(CreatePipe(out inputRead, out inputWrite, ref security, 0), "CreatePipe stdin");
@@ -130,6 +146,8 @@ internal static class ProcessSupervisor
             startup.lpAttributeList = attributes;
             var commandLine = new StringBuilder(Quote(request.command));
             foreach (string arg in request.args) commandLine.Append(' ').Append(Quote(arg));
+            if (commandLine.Length > 32767)
+                throw new InvalidDataException("Command line exceeds Windows length limit");
             Check(CreateProcessW(request.command, commandLine, IntPtr.Zero, IntPtr.Zero, true,
                 0x08000000 | 0x00080000 | 0x4, IntPtr.Zero, request.cwd, ref startup, out process), "Create contained process");
             created = true;
@@ -151,9 +169,9 @@ internal static class ProcessSupervisor
                             int send = Math.Min(count, Math.Max(0, request.outputLimit + 1 - emitted));
                             if (send > 0) Send(new { version = 1, type = "output", data = Convert.ToBase64String(buffer, 0, send) });
                             emitted += send;
-                            if (emitted > request.outputLimit) Interlocked.CompareExchange(ref stopReason, 2, 0);
+                            if (emitted > request.outputLimit) SignalStop(stopEvent, 2);
                         }
-                    } catch (IOException) { Interlocked.CompareExchange(ref stopReason, 1, 0); }
+                    } catch (IOException) { SignalStop(stopEvent, 1); }
                 }
             });
             Send(new { version = 1, type = "started", pid = process.dwProcessId });
@@ -161,12 +179,20 @@ internal static class ProcessSupervisor
                 Check(ResumeThread(process.hThread) != uint.MaxValue, "Resume contained process");
                 resumed = true;
             }
-            var clock = Stopwatch.StartNew();
-            while (Volatile.Read(ref stopReason) == 0) {
-                uint status = WaitForSingleObject(process.hProcess, 20);
-                if (status == 0) break;
-                Check(status == 258, "Wait for root process");
-                if (clock.ElapsedMilliseconds >= request.timeoutMs) Interlocked.CompareExchange(ref stopReason, 3, 0);
+            if (Volatile.Read(ref stopReason) == 0) {
+                bool addedRef = false;
+                try {
+                    stopEvent.SafeWaitHandle.DangerousAddRef(ref addedRef);
+                    IntPtr[] waitHandles = new IntPtr[] { process.hProcess, stopEvent.SafeWaitHandle.DangerousGetHandle() };
+                    uint status = WaitForMultipleObjects(2, waitHandles, false, (uint)request.timeoutMs);
+                    if (status == 258) {
+                        Interlocked.CompareExchange(ref stopReason, 3, 0);
+                    } else if (status != 0 && status != 1) {
+                        Check(false, "Wait for root process");
+                    }
+                } finally {
+                    if (addedRef) stopEvent.SafeWaitHandle.DangerousRelease();
+                }
             }
             uint exitCode;
             Check(GetExitCodeProcess(process.hProcess, out exitCode), "Read root exit code");
@@ -182,7 +208,7 @@ internal static class ProcessSupervisor
             bool confirmed = accounting.ActiveProcesses == 0;
             if (confirmed) {
                 Check(GetExitCodeProcess(process.hProcess, out exitCode), "Read final exit code");
-                if (!reader.Join(1000)) throw new IOException("Output pipe did not close after job drain");
+                if (!reader.Join(10000)) throw new IOException("Output pipe did not close after job drain");
             }
             int why = Volatile.Read(ref stopReason);
             Send(new { version = 1, type = "receipt", pid = process.dwProcessId, confirmed,
@@ -199,6 +225,7 @@ internal static class ProcessSupervisor
         }
         finally
         {
+            stopEvent.Close();
             // The job handle was never inheritable or handed to the target.
             Close(ref job);
             Close(ref process.hThread); Close(ref process.hProcess);
@@ -243,7 +270,7 @@ internal static class ProcessSupervisor
     [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool CreateProcessW(string app, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string cwd, ref STARTUPINFOEX startup, out PROCESS_INFORMATION process);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, [MarshalAs(UnmanagedType.Bool)] bool waitAll, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 }

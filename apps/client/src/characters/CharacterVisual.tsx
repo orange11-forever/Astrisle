@@ -131,6 +131,10 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
   const [error, setError] = useState('');
   useRenderedIdentity(profile.id, assetId, loaded?.root);
   const mixer = useRef<THREE.AnimationMixer | undefined>(undefined);
+  const actions = useRef<
+    | { walk: THREE.AnimationAction; work: THREE.AnimationAction; idle: THREE.AnimationAction }
+    | undefined
+  >(undefined);
   const active = useRef<THREE.AnimationAction | undefined>(undefined);
   const heldCup = useRef<THREE.Group | undefined>(undefined);
   const handPoint = useMemo(() => new THREE.Vector3(), []);
@@ -143,7 +147,22 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
       .then((asset) => {
         if (!alive) return;
         instance = asset.instantiate({ procedural: true, rotationY: profile.rotationY ?? 0 });
-        mixer.current = asset.animations.length ? new THREE.AnimationMixer(instance) : undefined;
+        if (asset.animations.length) {
+          const nextMixer = new THREE.AnimationMixer(instance);
+          const pick = (pattern: RegExp) =>
+            nextMixer.clipAction(
+              asset.animations.find((item) => pattern.test(item.name)) ?? asset.animations[0]!,
+            );
+          mixer.current = nextMixer;
+          actions.current = {
+            walk: pick(/walk|run|走|跑/i),
+            work: pick(/work|act|工作/i),
+            idle: pick(/idle|stand|待机/i),
+          };
+        } else {
+          mixer.current = undefined;
+          actions.current = undefined;
+        }
         setLoaded({ root: instance, clips: asset.animations });
       })
       .catch((reason: unknown) => {
@@ -157,6 +176,7 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
         disposeCharacterClone(instance);
       }
       mixer.current = undefined;
+      actions.current = undefined;
       active.current = undefined;
       motionRef.current.leisureCapable = false;
       lease.release();
@@ -205,7 +225,7 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
       }
       return;
     }
-    if (!mixer.current) return;
+    if (!mixer.current || !actions.current) return;
     if (reduced) {
       if (active.current) {
         mixer.current.stopAllAction();
@@ -214,9 +234,11 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
       return;
     }
     const { walking, working } = motionRef.current;
-    const pattern = walking ? /walk|run|走|跑/i : working ? /work|act|工作/i : /idle|stand|待机/i;
-    const clip = loaded.clips.find((item) => pattern.test(item.name)) || loaded.clips[0];
-    const next = mixer.current.clipAction(clip);
+    const next = walking
+      ? actions.current.walk
+      : working
+        ? actions.current.work
+        : actions.current.idle;
     if (active.current !== next) {
       active.current?.fadeOut(0.2);
       next.reset().fadeIn(0.2).play();

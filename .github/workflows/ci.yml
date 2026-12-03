@@ -5,14 +5,17 @@ on:
     branches: [main, 'feat/**', 'fix/**']
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  verify:
+  prepare:
     runs-on: windows-latest
-    # Give software-rendered Edge and Electron runs time to finish and upload failure traces.
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,9 +24,158 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.0
+          cache: 'pnpm'
+      - name: Install JavaScript dependencies
+        shell: pwsh
+        run: |
+          pnpm.cmd install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/esbuild/install.js
+          exit $LASTEXITCODE
+      - name: Type check
+        run: pnpm.cmd typecheck
+      - name: Code formatting
+        run: pnpm.cmd format:check
+      - name: Build client and desktop
+        shell: pwsh
+        run: |
+          pnpm.cmd exec vite build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/build-desktop.mjs
+          exit $LASTEXITCODE
+      - name: Upload built dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/
+          retention-days: 1
+
+  unit-integration:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: 'pnpm'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: workers/office/requirements.txt
+      - name: Install JavaScript dependencies
+        shell: pwsh
+        run: |
+          pnpm.cmd install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/esbuild/install.js
+          exit $LASTEXITCODE
+      - name: Install source publishing runtime dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -m pip install -r workers/office/requirements.txt
+          exit $LASTEXITCODE
+      - name: Download built dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/
+      - name: Runtime and executor tests
+        run: |
+          node --input-type=module -e "import { tmpdir } from 'node:os'; import { realpath } from 'node:fs/promises'; console.log(JSON.stringify({ temp: tmpdir(), canonicalTemp: await realpath(tmpdir()) }));"
+          # The Windows integration suites share the runner's disk for SQLite and real workspaces.
+          pnpm.cmd test --maxWorkers=2
+
+  office-publishing:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: workers/office/requirements.txt
+      - name: Install source publishing dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -m pip install -r workers/office/requirements-dev.txt
+          exit $LASTEXITCODE
+      - name: Source publishing roundtrips
+        run: .venv/Scripts/python.exe -m pytest workers/office/tests -q --basetemp=workers/office/.test-tmp
+
+  e2e-browser:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: 'pnpm'
+      - name: Install JavaScript dependencies
+        shell: pwsh
+        run: |
+          pnpm.cmd install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/esbuild/install.js
+          exit $LASTEXITCODE
+      - name: Download built dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/
+      - name: Browser checks
+        run: pnpm.cmd exec playwright test --project=browser
+      - name: Upload diagnostic artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e-browser-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  e2e-electron:
+    needs: prepare
+    runs-on: windows-latest
+    # Give software-rendered Electron runs time to finish and upload failure traces.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: 'pnpm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: workers/office/requirements.txt
+      - name: Cache Electron download
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
       - name: Install JavaScript dependencies
         shell: pwsh
         run: |
@@ -33,31 +185,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node node_modules/electron/install.js
           exit $LASTEXITCODE
-      - name: Install source publishing dependencies
+      - name: Install source publishing runtime dependencies
         shell: pwsh
         run: |
           python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv/Scripts/python.exe -m pip install -r workers/office/requirements.txt
           exit $LASTEXITCODE
-      - name: Type check
-        run: pnpm.cmd typecheck
-      - name: Code formatting
-        run: pnpm.cmd format:check
-      - name: Runtime and executor tests
-        run: |
-          node --input-type=module -e "import { tmpdir } from 'node:os'; import { realpath } from 'node:fs/promises'; console.log(JSON.stringify({ temp: tmpdir(), canonicalTemp: await realpath(tmpdir()) }));"
-          # The Windows integration suites share the runner's disk for SQLite and real workspaces.
-          pnpm.cmd test --maxWorkers=2
-      - name: Source publishing roundtrips
-        run: .venv/Scripts/python.exe -m pytest workers/office/tests -q --basetemp=workers/office/.test-tmp
-      - name: Build desktop application
-        run: pnpm.cmd build
-      - name: Browser and Electron checks
-        run: pnpm.cmd test:ui
+      - name: Download built dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/
+      - name: Electron checks
+        run: pnpm.cmd exec playwright test --project=electron
       - name: Upload diagnostic artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-test-results
+          name: windows-e2e-electron-results
           path: test-results/
           retention-days: 7
+          if-no-files-found: ignore

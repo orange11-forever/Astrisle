@@ -47,6 +47,8 @@ function webRead(evidence: Evidence, scope: Scope): WebRead | undefined {
       url.username ||
       url.password ||
       redact(url.href) !== url.href ||
+      url.href.includes('[REDACTED]') ||
+      url.href.includes('%5BREDACTED%5D') ||
       !scope.allowedHosts.some((host) => host.toLowerCase() === url.hostname.toLowerCase()) ||
       (endpoint &&
         (isSearchServiceUrl(url, endpoint) ||

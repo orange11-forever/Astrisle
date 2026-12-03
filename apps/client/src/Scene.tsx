@@ -1,5 +1,15 @@
-import { Component, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import {
+  Component,
+  memo,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
@@ -30,7 +40,8 @@ import {
   StudioDeck,
   WritingSet,
 } from './StudioWoodwork';
-import { SceneFrameBudget, useSceneActivity } from './render-budget';
+import { createIslandPropBuilder } from './IslandPropGeometry';
+import { SceneActivityProvider, SceneFrameBudget, useSceneActivity } from './render-budget';
 import { SceneQualityContext, useScenePixelRatio } from './render-quality';
 import type { SceneQuality } from './render-quality';
 import {
@@ -78,8 +89,6 @@ type V3 = [number, number, number];
 const characterHeight = 0.02;
 const partnerAccents = ['#866d8b', '#937555', '#577c8e', '#728555'];
 const UNIT_BOX_GEOMETRY = new THREE.BoxGeometry(1, 1, 1);
-const UNIT_SPHERE_GEOMETRY = new THREE.SphereGeometry(1, 16, 12);
-const PLANT_POT_GEOMETRY = new THREE.CylinderGeometry(0.29, 0.21, 0.55, 12);
 const cylinderGeometryCache = new Map<string, THREE.CylinderGeometry>();
 const torusGeometryCache = new Map<string, THREE.TorusGeometry>();
 const standardMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -142,25 +151,6 @@ function Box({
       geometry={UNIT_BOX_GEOMETRY}
       material={getStandardMaterial(color, 0.72)}
       {...props}
-    />
-  );
-}
-function Sphere({
-  position = [0, 0, 0],
-  scale = [1, 1, 1],
-  color = c.paper,
-}: {
-  position?: V3;
-  scale?: V3;
-  color?: string;
-}) {
-  return (
-    <mesh
-      castShadow
-      position={position}
-      scale={scale}
-      geometry={UNIT_SPHERE_GEOMETRY}
-      material={getStandardMaterial(color, 0.8)}
     />
   );
 }
@@ -237,28 +227,43 @@ function Label({
     </Html>
   );
 }
-function Plant({ position, scale = 1 }: { position: V3; scale?: number }) {
-  return (
-    <group position={position} scale={scale}>
-      <mesh
-        position={[0, 0.27, 0]}
-        geometry={PLANT_POT_GEOMETRY}
-        material={getStandardMaterial('#d0c2ad', 1)}
-      />
-      {Array.from({ length: 7 }, (_, i) => (
-        <group key={i} rotation={[0.2 * Math.sin(i), i * 2.4, 0.35]}>
-          <Cylinder position={[0, 0.72, 0]} radius={0.024} height={0.8} color="#4b685c" />
-          <Sphere
-            position={[0.1, 0.95, 0]}
-            scale={[0.17, 0.35, 0.08]}
-            color={i % 2 ? '#71948a' : '#476f68'}
-          />
-        </group>
-      ))}
-    </group>
-  );
+function buildPlantGeometry() {
+  const b = createIslandPropBuilder();
+  b.add(new THREE.CylinderGeometry(0.29, 0.21, 0.55, 12), [0, 0.27, 0], '#d0c2ad');
+  for (let i = 0; i < 7; i++) {
+    const rot: V3 = [0.2 * Math.sin(i), i * 2.4, 0.35];
+    const stem = new THREE.CylinderGeometry(0.024, 0.024, 0.8, 8);
+    stem.translate(0, 0.72, 0);
+    b.add(stem, [0, 0, 0], '#4b685c', rot);
+    const leaf = new THREE.SphereGeometry(1, 16, 12);
+    leaf.scale(0.17, 0.35, 0.08);
+    leaf.translate(0.1, 0.95, 0);
+    b.add(leaf, [0, 0, 0], i % 2 ? '#71948a' : '#476f68', rot);
+  }
+  const surface = b.finish();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(surface.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normal, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(surface.color, 3));
+  geometry.setIndex(new THREE.BufferAttribute(surface.index, 1));
+  return geometry;
 }
-function Lamp({ position }: { position: V3 }) {
+const PLANT_GEOMETRY = buildPlantGeometry();
+const PLANT_MATERIAL = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+const Plant = memo(function Plant({ position, scale = 1 }: { position: V3; scale?: number }) {
+  return (
+    <mesh
+      castShadow
+      receiveShadow
+      position={position}
+      scale={scale}
+      geometry={PLANT_GEOMETRY}
+      material={PLANT_MATERIAL}
+      dispose={null}
+    />
+  );
+});
+const Lamp = memo(function Lamp({ position }: { position: V3 }) {
   return (
     <group position={position}>
       <Cylinder radius={0.17} height={0.05} color={c.brass} />
@@ -273,7 +278,7 @@ function Lamp({ position }: { position: V3 }) {
       </mesh>
     </group>
   );
-}
+});
 const deskPedestal = [
   [0, 0.02],
   [0.66, 0.02],
@@ -287,7 +292,7 @@ const deskPedestal = [
   [0, 1.06],
 ].map(([r, y]) => new THREE.Vector2(r, y));
 const DESK_PEDESTAL_GEOMETRY = new THREE.LatheGeometry(deskPedestal, 40);
-function Desk({ x, onClick }: { x: number; onClick: () => void }) {
+const Desk = memo(function Desk({ x, onClick }: { x: number; onClick: () => void }) {
   return (
     <group
       position={[x, 0, -1.1]}
@@ -309,15 +314,37 @@ function Desk({ x, onClick }: { x: number; onClick: () => void }) {
       <Box position={[0, 0.85, 1.5]} scale={[0.76, 0.65, 0.16]} color="#64868b" />
     </group>
   );
-}
-function StarTable({ active, onClick }: { active: boolean; onClick: () => void }) {
-  const petal = useMemo(() => {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.bezierCurveTo(-1.2, 0.5, -1.22, 1.9, 0, 2.23);
-    shape.bezierCurveTo(1.22, 1.9, 1.2, 0.5, 0, 0);
-    return shape;
-  }, []);
+});
+const STAR_TABLE_PETAL_SHAPE = (() => {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.bezierCurveTo(-1.2, 0.5, -1.22, 1.9, 0, 2.23);
+  shape.bezierCurveTo(1.22, 1.9, 1.2, 0.5, 0, 0);
+  return shape;
+})();
+const STAR_TABLE_PETAL_EXTRUDE = new THREE.ExtrudeGeometry(STAR_TABLE_PETAL_SHAPE, {
+  depth: 0.1,
+  bevelEnabled: true,
+  bevelSegments: 2,
+  steps: 1,
+  bevelSize: 0.04,
+  bevelThickness: 0.025,
+  curveSegments: 24,
+});
+const STAR_TABLE_PETAL_INLAY = new THREE.ShapeGeometry(STAR_TABLE_PETAL_SHAPE, 24);
+const STAR_TABLE_FRAME_MATERIAL = new THREE.MeshStandardMaterial({
+  color: '#c0a377',
+  metalness: 0.24,
+  roughness: 0.52,
+});
+const StarTable = memo(function StarTable({
+  active,
+  onClick,
+}: {
+  active: boolean;
+  onClick: () => void;
+}) {
+  const inlayMaterial = getStandardMaterial(active ? '#3a7374' : '#547e7b', 0.47);
   return (
     <group
       onClick={(e) => {
@@ -328,50 +355,50 @@ function StarTable({ active, onClick }: { active: boolean; onClick: () => void }
       <ArmillaryStand />
       {[0, 1, 2].map((i) => (
         <group key={i} rotation={[0, (i * Math.PI * 2) / 3, 0]}>
-          <mesh position={[0, 1.12, 0]} rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
-            <extrudeGeometry
-              args={[
-                petal,
-                {
-                  depth: 0.1,
-                  bevelEnabled: true,
-                  bevelSegments: 2,
-                  steps: 1,
-                  bevelSize: 0.04,
-                  bevelThickness: 0.025,
-                  curveSegments: 24,
-                },
-              ]}
-            />
-            <meshStandardMaterial color="#c0a377" metalness={0.24} roughness={0.52} />
-          </mesh>
+          <mesh
+            position={[0, 1.12, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            castShadow
+            receiveShadow
+            geometry={STAR_TABLE_PETAL_EXTRUDE}
+            material={STAR_TABLE_FRAME_MATERIAL}
+            dispose={null}
+          />
           <mesh
             position={[0, 1.252, -0.075]}
             rotation={[-Math.PI / 2, 0, 0]}
             scale={[0.95, 0.93, 1]}
-          >
-            <shapeGeometry args={[petal, 24]} />
-            <meshStandardMaterial color={active ? '#3a7374' : '#547e7b'} roughness={0.47} />
-          </mesh>
+            geometry={STAR_TABLE_PETAL_INLAY}
+            material={inlayMaterial}
+            dispose={null}
+          />
         </group>
       ))}
     </group>
   );
-}
+});
+const GROUND_SHADOW_GEOMETRY = new THREE.PlaneGeometry(1.15, 0.85);
+const GROUND_SHADOW_MATERIAL = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  vertexShader:
+    'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader:
+    'varying vec2 vUv; void main(){ float a=0.18*(1.0-smoothstep(0.1,1.0,length(vUv-0.5)*2.0)); gl_FragColor=vec4(0.05,0.07,0.12,a); }',
+});
 /** One tiny draw instead of rendering the whole island into a shadow framebuffer. */
-function GroundShadow() {
+const GroundShadow = memo(function GroundShadow() {
   return (
-    <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={1}>
-      <planeGeometry args={[1.15, 0.85]} />
-      <shaderMaterial
-        transparent
-        depthWrite={false}
-        vertexShader="varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }"
-        fragmentShader="varying vec2 vUv; void main(){ float a=0.18*(1.0-smoothstep(0.1,1.0,length(vUv-0.5)*2.0)); gl_FragColor=vec4(0.05,0.07,0.12,a); }"
-      />
-    </mesh>
+    <mesh
+      position={[0, 0.006, 0]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      renderOrder={1}
+      geometry={GROUND_SHADOW_GEOMETRY}
+      material={GROUND_SHADOW_MATERIAL}
+      dispose={null}
+    />
   );
-}
+});
 function Avatar({
   home,
   target = home,
@@ -404,7 +431,11 @@ function Avatar({
   const labelRoot = useRef<THREE.Group>(null);
   const activity = useSceneActivity();
   const walker = useRef<ReturnType<typeof createWalker> | null>(null);
-  if (!walker.current) walker.current = createWalker(id, home);
+  const walkerLife = useRef<LeisureWorld | null>(null);
+  if (!walker.current || walkerLife.current !== life) {
+    walker.current = createWalker(id, home);
+    walkerLife.current = life;
+  }
   const leisure = useMemo(() => createLeisure(id), [id]);
   const [leisureLabel, setLeisureLabel] = useState('散步');
   const label = useRef('散步');
@@ -463,14 +494,15 @@ function Avatar({
     );
     const walking = state.speed > 0.025 && !reduced && activity && weight === 0;
     const atStation = state.route.length === 0 && weight === 0;
-    const working =
-      task?.status === 'running' &&
-      !/model|response|等待/i.test(task.step) &&
-      (!id.startsWith('partner-') || atStation);
+    const waitingOnModel = task?.status === 'running' && /model|response|等待/i.test(task.step);
+    const working = task?.status === 'running' && (!id.startsWith('partner-') || atStation);
     motion.current.walking = walking;
     motion.current.working = working;
     motion.current.carrying = !!intent;
-    if (activity && !reduced) motion.current.time += Math.min(Math.max(delta, 0), 0.05);
+    if (activity && !reduced) {
+      const pace = waitingOnModel && working && !walking ? 0.35 : 1;
+      motion.current.time += Math.min(Math.max(delta, 0), 0.05) * pace;
+    }
     motion.current.phase = state.phase;
     motion.current.strength = state.strength;
     motion.current.leisure =
@@ -498,6 +530,7 @@ function Avatar({
     root.current.userData.activityStage = leisure.stage;
     root.current.userData.activityBlend = weight;
     root.current.userData.working = working;
+    root.current.userData.thinking = waitingOnModel && working;
     const visit = state.harborVisit;
     root.current.userData.harborStage = visit?.stage;
     const walkingLabel = !visit
@@ -579,7 +612,7 @@ function Avatar({
     </group>
   );
 }
-function World({
+const World = memo(function World({
   workspaceId,
   themeId,
   snapshot,
@@ -613,10 +646,17 @@ function World({
   celebration?: number | null;
 }) {
   const director = useRef(emptyDirector());
+  const previousWorkspaceId = useRef(workspaceId);
   const life = useMemo<LeisureWorld>(
     () => ({ states: new Map(), reservations: new Map() }),
     [workspaceId],
   );
+  const openGoal = useCallback(() => onPanel('goal'), [onPanel]);
+  const openTasks = useCallback(() => onPanel('tasks'), [onPanel]);
+  const openEvidence = useCallback(() => onPanel('evidence'), [onPanel]);
+  const openRequests = useCallback(() => onPanel('requests'), [onPanel]);
+  const openDailyNews = useCallback(() => onPanel('dailyNews'), [onPanel]);
+  const openArtifacts = useCallback(() => onPanel('artifacts'), [onPanel]);
   const roster = useMemo(() => {
     const profiles = new Map(DEFAULT_CHARACTERS.map((profile) => [profile.id, profile]));
     for (const profile of characters ?? []) profiles.set(profile.id, profile);
@@ -636,6 +676,10 @@ function World({
   }, [characters]);
   const [intents, setIntents] = useState<SceneIntent[]>([]);
   useEffect(() => {
+    if (previousWorkspaceId.current !== workspaceId) {
+      previousWorkspaceId.current = workspaceId;
+      director.current = emptyDirector();
+    }
     if (snapshot) {
       director.current = directScene(director.current, snapshot, Date.now(), reduced);
       setIntents(director.current.intents);
@@ -643,7 +687,7 @@ function World({
       director.current = emptyDirector();
       setIntents([]);
     }
-  }, [snapshot, reduced]);
+  }, [workspaceId, snapshot, reduced]);
   useEffect(() => {
     if (!intents.length) return;
     const timer = setTimeout(
@@ -715,15 +759,15 @@ function World({
       {celebration != null && !reduced && <Confetti key={celebration} burst={celebration} />}
       <StudioDeck />
       <group position={[0, 0, -0.65]} scale={0.82}>
-        <StarTable active={!!snapshot} onClick={() => onPanel('goal')} />
+        <StarTable active={!!snapshot} onClick={openGoal} />
       </group>
-      <Desk x={-3.6} onClick={() => onPanel('tasks')} />
-      <Desk x={3.6} onClick={() => onPanel('tasks')} />
+      <Desk x={-3.6} onClick={openTasks} />
+      <Desk x={3.6} onClick={openTasks} />
       <ToolStation
         position={[0, 0, -3.55]}
         labelPosition={[0, 2.6, 0]}
         label="对照架 · 检查记录"
-        onActivate={() => onPanel('evidence')}
+        onActivate={openEvidence}
       >
         <Box position={[0, 1.5, 0]} scale={[2.2, 1.7, 0.13]} color={c.wood} />
         <AtlasSheets />
@@ -782,7 +826,7 @@ function World({
         position={[-4.2, 0, 2.7]}
         labelPosition={[-0.4, 0.85, 0.65]}
         label={`回信匣 · ${snapshot?.requests.some((r) => r.status === 'open') ? '需要你' : '输入与审批'}`}
-        onActivate={() => onPanel('requests')}
+        onActivate={openRequests}
       >
         <Cylinder radius={0.55} height={0.12} position={[0, 0.12, 0]} color={c.wood} />
         <Cylinder radius={0.04} height={0.95} position={[0, 0.6, 0]} color={c.brass} />
@@ -795,7 +839,7 @@ function World({
           rotation={[0, 0.12, 0]}
           labelPosition={[0, 1.35, 0.7]}
           label="日报邮箱"
-          onActivate={() => onPanel('dailyNews')}
+          onActivate={openDailyNews}
         >
           <group name="island-daily-news-postbox">
             <Cylinder radius={0.35} height={0.12} position={[0, 0.07, 0]} color="#a79173" />
@@ -813,7 +857,7 @@ function World({
         position={[4.2, 0, 2.7]}
         labelPosition={[0, 0.95, 0.9]}
         label={`交付港 · ${snapshot?.artifacts.length ? `${snapshot.artifacts.length} 项成果` : '等待成果'}`}
-        onActivate={() => onPanel('artifacts')}
+        onActivate={openArtifacts}
       >
         <Box position={[0, 0.12, 0]} scale={[2, 0.2, 1.5]} color={c.wood} />
         <Box position={[0, 0.48, 0]} scale={[1.25, 0.56, 0.8]} color="#dce0d1" />
@@ -853,24 +897,30 @@ function World({
       ))}
     </>
   );
-}
+});
 class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean }> {
   state = { error: false };
   static getDerivedStateFromError() {
     return { error: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[StudioScene] 3D scene render error:', error, info.componentStack);
   }
   render() {
     return this.state.error ? (
       <div className="scene-fallback">
         <h2>场景暂时无法显示</h2>
         <p>你仍可通过两侧面板管理委托、查看成果。</p>
+        <button type="button" onClick={() => this.setState({ error: false })}>
+          重试加载场景
+        </button>
       </div>
     ) : (
       this.props.children
     );
   }
 }
-export function StudioScene(props: {
+export const StudioScene = memo(function StudioScene(props: {
   workspaceId: string;
   lightMode?: IslandLightMode;
   onVisitObservatory?: () => void;
@@ -913,15 +963,17 @@ export function StudioScene(props: {
           gl={{ antialias: true, powerPreference: 'default' }}
         >
           <SceneFrameBudget reduced={props.reduced} active={active} />
-          <SceneQualityContext.Provider value={quality}>
-            <LabelPortal.Provider value={portal}>
-              <Suspense fallback={null}>
-                <World key={props.workspaceId} {...props} light={light} />
-              </Suspense>
-            </LabelPortal.Provider>
-          </SceneQualityContext.Provider>
+          <SceneActivityProvider value={active}>
+            <SceneQualityContext.Provider value={quality}>
+              <LabelPortal.Provider value={portal}>
+                <Suspense fallback={null}>
+                  <World {...props} light={light} />
+                </Suspense>
+              </LabelPortal.Provider>
+            </SceneQualityContext.Provider>
+          </SceneActivityProvider>
         </Canvas>
       </div>
     </SceneBoundary>
   );
-}
+});

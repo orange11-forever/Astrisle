@@ -1,7 +1,4 @@
-import { createServer, type Server } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { afterEach, expect, it } from 'vitest';
 import type {
   ProjectSnapshot,
@@ -11,6 +8,8 @@ import type {
 } from '../../packages/contracts/src/index';
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import { createRuntime } from '../../packages/runtime/src/index';
+import { startMockProviderServer, type MockProviderBody } from '../fixtures/mock-provider-server';
+import { createCanonicalTempDir } from '../fixtures/temp-dir';
 
 const date = '2026-11-21T00:00:00Z';
 const later = '2026-11-21T00:01:00Z';
@@ -43,7 +42,7 @@ function task(id: string, agentId: string, title: string): Task {
 }
 
 async function open(getCredentials: RuntimeOptions['getCredentials']) {
-  const dataRoot = await mkdtemp(join(tmpdir(), 'astrisle-dialogue-'));
+  const dataRoot = await createCanonicalTempDir('astrisle-dialogue-');
   cleanup.push(() => rm(dataRoot, { recursive: true, force: true }));
   const store = new RuntimeStore(dataRoot);
   const snapshot: ProjectSnapshot = {
@@ -220,36 +219,14 @@ async function open(getCredentials: RuntimeOptions['getCredentials']) {
   return runtime;
 }
 
-type ProviderBody = Record<string, any>;
+type ProviderBody = MockProviderBody;
 async function provider(
   handler: (body: ProviderBody) => unknown,
   kind: ProviderKind = 'openai-compatible',
 ) {
-  let failure: unknown;
-  const server = createServer(async (req, res) => {
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const payload = handler(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      if (payload === undefined) return;
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(payload));
-    } catch (error) {
-      failure = error;
-      res.writeHead(500).end();
-    }
-  });
-  cleanup.push(async () => {
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections();
-    });
-    if (failure) throw failure;
-  });
-  await new Promise<Server>((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Provider failed to listen');
-  return { kind, baseUrl: `http://127.0.0.1:${address.port}`, model: 'fixture', apiKey: secret };
+  const server = await startMockProviderServer(handler);
+  cleanup.push(() => server.close());
+  return { kind, baseUrl: server.baseUrl, model: 'fixture', apiKey: secret };
 }
 
 function chatResponse(text: string, toolCalls?: unknown[]) {

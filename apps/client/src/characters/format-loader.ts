@@ -1,10 +1,5 @@
 import * as THREE from 'three';
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import type { MaterialInfo } from 'three/examples/jsm/loaders/MTLLoader.js';
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
-import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js';
 import {
   characterResourcePath,
   MAX_CHARACTER_STORED_BYTES,
@@ -32,9 +27,25 @@ export function inspectParsedCharacter(parsed: ParsedCharacter): CharacterImport
     if (!(object instanceof THREE.Mesh)) return;
     const position = object.geometry.getAttribute('position');
     if (!position || position.itemSize !== 3) throw new Error('模型缺少有效顶点');
-    for (let i = 0; i < position.count; i++)
-      if (![position.getX(i), position.getY(i), position.getZ(i)].every(Number.isFinite))
-        throw new Error('模型包含无效顶点坐标');
+    if (
+      !('isInterleavedBufferAttribute' in position && position.isInterleavedBufferAttribute) &&
+      position.array
+    ) {
+      const arr = position.array;
+      const end = position.count * 3;
+      for (let i = 0; i < end; i++) {
+        if (!Number.isFinite(arr[i])) throw new Error('模型包含无效顶点坐标');
+      }
+    } else {
+      for (let i = 0; i < position.count; i++) {
+        if (
+          !Number.isFinite(position.getX(i)) ||
+          !Number.isFinite(position.getY(i)) ||
+          !Number.isFinite(position.getZ(i))
+        )
+          throw new Error('模型包含无效顶点坐标');
+      }
+    }
     triangleCount += Math.floor((object.geometry.index?.count ?? position.count) / 3);
     hasSkins ||= object instanceof THREE.SkinnedMesh;
     for (const material of Array.isArray(object.material) ? object.material : [object.material])
@@ -139,6 +150,10 @@ export async function parseCharacterBundle(bytes: Uint8Array): Promise<ParsedCha
   }
   try {
     if (bundle.format === 'obj') {
+      const [{ OBJLoader }, { MTLLoader }] = await Promise.all([
+        import('three/examples/jsm/loaders/OBJLoader.js'),
+        import('three/examples/jsm/loaders/MTLLoader.js'),
+      ]);
       const loader = new OBJLoader(manager);
       const source = text();
       const combined: Record<string, MaterialInfo> = {};
@@ -174,6 +189,7 @@ export async function parseCharacterBundle(bytes: Uint8Array): Promise<ParsedCha
       }
       scene = loader.parse(source);
     } else if (bundle.format === 'stl') {
+      const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js');
       const geometry = new STLLoader(manager).parse(
         data.buffer as ArrayBuffer,
       ) as THREE.BufferGeometry & { alpha?: number };
@@ -186,8 +202,10 @@ export async function parseCharacterBundle(bytes: Uint8Array): Promise<ParsedCha
       scene = new THREE.Group();
       scene.add(new THREE.Mesh(geometry, material));
     } else if (bundle.format === 'fbx') {
+      const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
       scene = strictParse(() => new FBXLoader(manager).parse(data.buffer as ArrayBuffer, ''));
     } else {
+      const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js');
       scene = strictParse(() => new ThreeMFLoader(manager).parse(data.buffer as ArrayBuffer));
       scene.rotation.x = -Math.PI / 2;
     }

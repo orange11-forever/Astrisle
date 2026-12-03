@@ -1,8 +1,43 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import * as THREE from 'three';
-import { createIslandPropBuilder, IslandPropGeometry } from './IslandPropGeometry';
+import {
+  createIslandPropBuilder,
+  IslandPropGeometry,
+  type IslandPropSurface,
+} from './IslandPropGeometry';
 
 const deckRadius = 5.97;
+
+function surfaceToBufferGeometry(surface: IslandPropSurface) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(surface.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normal, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(surface.color, 3));
+  geometry.setIndex(new THREE.BufferAttribute(surface.index, 1));
+  return geometry;
+}
+
+let cachedParquetTexture: THREE.CanvasTexture | undefined;
+function getParquetTexture() {
+  if (!cachedParquetTexture) {
+    const texture = new THREE.CanvasTexture(parquetCanvas());
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    cachedParquetTexture = texture;
+  }
+  return cachedParquetTexture;
+}
+
+let cachedAtlasTexture: THREE.CanvasTexture | undefined;
+function getAtlasTexture() {
+  if (!cachedAtlasTexture) {
+    const texture = new THREE.CanvasTexture(atlasPaper());
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    cachedAtlasTexture = texture;
+  }
+  return cachedAtlasTexture;
+}
 
 function parquetCanvas() {
   const canvas = document.createElement('canvas');
@@ -93,8 +128,8 @@ function parquetCanvas() {
   return canvas;
 }
 
-export function StudioDeck() {
-  const canvas = useMemo(parquetCanvas, []);
+export const StudioDeck = memo(function StudioDeck() {
+  const map = useMemo(getParquetTexture, []);
   return (
     <group name="marquetry-deck">
       <mesh position={[0, -0.38, 0]}>
@@ -107,18 +142,11 @@ export function StudioDeck() {
       </mesh>
       <mesh position={[0, -0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[deckRadius, 96]} />
-        <meshStandardMaterial roughness={0.79}>
-          <canvasTexture
-            attach="map"
-            args={[canvas]}
-            colorSpace={THREE.SRGBColorSpace}
-            anisotropy={4}
-          />
-        </meshStandardMaterial>
+        <meshStandardMaterial roughness={0.79} map={map} />
       </mesh>
     </group>
   );
-}
+});
 
 function armillaryStand() {
   const b = createIslandPropBuilder();
@@ -200,7 +228,7 @@ function armillaryStand() {
   return b.finish();
 }
 
-export function ArmillaryStand() {
+export const ArmillaryStand = memo(function ArmillaryStand() {
   const surface = useMemo(armillaryStand, []);
   return (
     <mesh name="armillary-sphere">
@@ -208,7 +236,7 @@ export function ArmillaryStand() {
       <meshStandardMaterial vertexColors metalness={0.32} roughness={0.41} />
     </mesh>
   );
-}
+});
 
 function bindVolumes() {
   const b = createIslandPropBuilder();
@@ -230,21 +258,38 @@ function bindVolumes() {
   return b.finish();
 }
 
-export function BoundBooks({
+let cachedBoundBooks:
+  | { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }
+  | undefined;
+
+function getBoundBooksResources() {
+  if (!cachedBoundBooks) {
+    cachedBoundBooks = {
+      geometry: surfaceToBufferGeometry(bindVolumes()),
+      material: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.83 }),
+    };
+  }
+  return cachedBoundBooks;
+}
+
+export const BoundBooks = memo(function BoundBooks({
   position,
   side = false,
 }: {
   position: [number, number, number];
   side?: boolean;
 }) {
-  const surface = useMemo(bindVolumes, []);
+  const { geometry, material } = useMemo(getBoundBooksResources, []);
   return (
-    <mesh position={position} rotation={[0, side ? Math.PI / 2 : 0, 0]}>
-      <IslandPropGeometry surface={surface} />
-      <meshStandardMaterial vertexColors roughness={0.83} />
-    </mesh>
+    <mesh
+      position={position}
+      rotation={[0, side ? Math.PI / 2 : 0, 0]}
+      geometry={geometry}
+      material={material}
+      dispose={null}
+    />
   );
-}
+});
 
 function writingSet() {
   const b = createIslandPropBuilder();
@@ -269,15 +314,24 @@ function writingSet() {
   return b.finish();
 }
 
-export function WritingSet() {
-  const surface = useMemo(writingSet, []);
-  return (
-    <mesh position={[0, 1.19, 0]}>
-      <IslandPropGeometry surface={surface} />
-      <meshStandardMaterial vertexColors roughness={0.7} />
-    </mesh>
-  );
+let cachedWritingSet:
+  | { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }
+  | undefined;
+
+function getWritingSetResources() {
+  if (!cachedWritingSet) {
+    cachedWritingSet = {
+      geometry: surfaceToBufferGeometry(writingSet()),
+      material: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
+    };
+  }
+  return cachedWritingSet;
 }
+
+export const WritingSet = memo(function WritingSet() {
+  const { geometry, material } = useMemo(getWritingSetResources, []);
+  return <mesh position={[0, 1.19, 0]} geometry={geometry} material={material} dispose={null} />;
+});
 
 function atlasPaper() {
   const canvas = document.createElement('canvas');
@@ -360,22 +414,15 @@ function atlasPaper() {
   return canvas;
 }
 
-export function AtlasSheets() {
-  const paper = useMemo(atlasPaper, []);
+export const AtlasSheets = memo(function AtlasSheets() {
+  const map = useMemo(getAtlasTexture, []);
   return (
     <mesh position={[0, 1.52, 0.082]}>
       <planeGeometry args={[2.04, 1.53]} />
-      <meshStandardMaterial roughness={0.92}>
-        <canvasTexture
-          attach="map"
-          args={[paper]}
-          colorSpace={THREE.SRGBColorSpace}
-          anisotropy={4}
-        />
-      </meshStandardMaterial>
+      <meshStandardMaterial roughness={0.92} map={map} />
     </mesh>
   );
-}
+});
 
 function galleryFrame() {
   const b = createIslandPropBuilder();
@@ -421,7 +468,7 @@ function galleryFrame() {
   return b.finish();
 }
 
-export function ReadingGallery() {
+export const ReadingGallery = memo(function ReadingGallery() {
   const frame = useMemo(galleryFrame, []);
   return (
     <mesh name="reading-gallery">
@@ -429,4 +476,4 @@ export function ReadingGallery() {
       <meshStandardMaterial vertexColors roughness={0.65} />
     </mesh>
   );
-}
+});

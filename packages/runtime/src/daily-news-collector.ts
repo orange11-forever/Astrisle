@@ -8,7 +8,7 @@ import {
   type ToolDefinition,
 } from '../../contracts/src/index';
 import { redact } from '../../executor/src/process';
-import { webRead } from '../../executor/src/web';
+import { isRestrictedIpAddress, webRead } from '../../executor/src/web';
 import {
   localNewsDate,
   newsUrl,
@@ -95,7 +95,20 @@ async function receive(
   return result.calls[0].args;
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const bare =
+    hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+  const normalized = bare.toLowerCase();
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+}
+
+function isDisallowedNewsHost(hostname: string): boolean {
+  if (isLoopbackHost(hostname)) return false;
+  return isRestrictedIpAddress(hostname);
+}
+
 async function read(url: URL, signal: AbortSignal, kind: 'feed' | 'article') {
+  if (isDisallowedNewsHost(url.hostname)) throw new Error('Source host is not allowed');
   const result = await webRead(
     url.href,
     {
@@ -198,7 +211,8 @@ export async function collectDailyNews({
       throw new DailyNewsCollectionError('日报未开启或日期无效。', false);
     const feeds = settings.feeds.map((value) => {
       const url = newsUrl(value);
-      if (!url) throw new DailyNewsCollectionError('新闻订阅地址无效。', false);
+      if (!url || isDisallowedNewsHost(url.hostname))
+        throw new DailyNewsCollectionError('新闻订阅地址无效。', false);
       return url;
     });
     const fetched = await Promise.all(

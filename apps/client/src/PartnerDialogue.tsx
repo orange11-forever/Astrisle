@@ -1,6 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { ArrowLeft, Send } from 'lucide-react';
-import type { HostAPI, PartnerDialogueReference, PartnerDialogueReply } from '@astrisle/contracts';
+import type {
+  HostAPI,
+  PartnerDialogueRecord,
+  PartnerDialogueReference,
+  PartnerDialogueReply,
+} from '@astrisle/contracts';
 import { PARTNER_DIALOGUE_ERRORS, PARTNER_DIALOGUE_LIMITS } from '@astrisle/contracts';
 
 export interface DialogueTarget {
@@ -8,97 +13,217 @@ export interface DialogueTarget {
   partnerId: string;
 }
 
-interface DialogueSession {
-  draft: string;
-  turns: (PartnerDialogueReply & { question: string })[];
-  pending: boolean;
-  error: string;
+interface DialogueTurn extends PartnerDialogueReply {
+  id?: string;
+  question: string;
+  createdAt?: string;
 }
 
-const emptySession: DialogueSession = { draft: '', turns: [], pending: false, error: '' };
+interface DialogueSession {
+  draft: string;
+  pendingQuestion: string;
+  turns: DialogueTurn[];
+  pending: boolean;
+  error: string;
+  hydrated: boolean;
+}
 
-export function usePartnerDialogue(target?: DialogueTarget, ask?: HostAPI['askPartner']) {
-  const [sessions, setSessions] = useState(() => new Map<string, DialogueSession>());
-  const pending = useRef(new Set<string>());
-  const key = target ? JSON.stringify([target.commissionId, target.partnerId]) : '';
-  const session = sessions.get(key) ?? emptySession;
-  const update = (change: (previous: DialogueSession) => DialogueSession) => {
-    if (key) {
-      setSessions((previous) =>
-        new Map(previous).set(key, change(previous.get(key) ?? emptySession)),
-      );
-    }
+const emptySession: DialogueSession = {
+  draft: '',
+  pendingQuestion: '',
+  turns: [],
+  pending: false,
+  error: '',
+  hydrated: false,
+};
+
+const sessionStore = new Map<string, DialogueSession>();
+const pendingRequests = new Set<string>();
+const hydratingKeys = new Set<string>();
+const sessionListeners = new Map<string, Set<() => void>>();
+let localTurnCounter = 0;
+
+function getSession(key: string): DialogueSession {
+  return (key && sessionStore.get(key)) || emptySession;
+}
+
+function updateSession(key: string, change: (previous: DialogueSession) => DialogueSession) {
+  if (!key) return;
+  const previous = sessionStore.get(key) ?? emptySession;
+  const next = change(previous);
+  if (next === previous) return;
+  sessionStore.set(key, next);
+  const listeners = sessionListeners.get(key);
+  if (listeners) {
+    for (const listener of listeners) listener();
+  }
+}
+
+function subscribeSession(key: string, listener: () => void): () => void {
+  if (!key) return () => {};
+  let listeners = sessionListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    sessionListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) sessionListeners.delete(key);
   };
-  const submit = async () => {
-    const question = session.draft.trim();
+}
+
+function mergePersistedTurns(
+  persisted: PartnerDialogueRecord[],
+  existing: DialogueTurn[],
+): DialogueTurn[] {
+  if (persisted.length === 0) return existing;
+  if (existing.length === 0) return persisted;
+  const seenIds = new Set(persisted.map((turn) => turn.id));
+  const unmatchedPersisted = persisted.map((turn) => `${turn.question}\0${turn.answer}`);
+  const extras: DialogueTurn[] = [];
+  for (const turn of existing) {
+    if (turn.id && seenIds.has(turn.id)) continue;
+    const signature = `${turn.question}\0${turn.answer}`;
+    const matchIndex = unmatchedPersisted.indexOf(signature);
+    if (matchIndex !== -1) {
+      unmatchedPersisted.splice(matchIndex, 1);
+      continue;
+    }
+    extras.push(turn);
+  }
+  return [...persisted, ...extras];
+}
+
+export function usePartnerDialogue(
+  target?: DialogueTarget,
+  ask?: HostAPI['askPartner'],
+  loadHistory?: HostAPI['getPartnerDialogue'],
+) {
+  const commissionId = target?.commissionId ?? '';
+  const partnerId = target?.partnerId ?? '';
+  const key = commissionId && partnerId ? JSON.stringify([commissionId, partnerId]) : '';
+
+  const subscribe = useCallback((listener: () => void) => subscribeSession(key, listener), [key]);
+  const getSnapshot = useCallback(() => getSession(key), [key]);
+  const session = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  useEffect(() => {
+    if (!key || !loadHistory) return;
+    if (getSession(key).hydrated || hydratingKeys.has(key)) return;
+    hydratingKeys.add(key);
+    void loadHistory(commissionId, partnerId)
+      .then((records) => {
+        updateSession(key, (previous) => ({
+          ...previous,
+          turns: mergePersistedTurns(records, previous.turns),
+          hydrated: true,
+        }));
+      })
+      .catch(() => {
+        /* Keep cached turns usable if history read fails. */
+      })
+      .finally(() => {
+        hydratingKeys.delete(key);
+      });
+  }, [commissionId, key, loadHistory, partnerId]);
+
+  const setDraft = useCallback(
+    (draft: string) => {
+      updateSession(key, (previous) => ({ ...previous, draft, error: '' }));
+    },
+    [key],
+  );
+
+  const submit = useCallback(async () => {
+    if (!key || !commissionId || !partnerId || !ask) return;
+    const current = getSession(key);
+    const question = current.draft.trim();
     if (
-      !target ||
-      !ask ||
       !question ||
       question.length > PARTNER_DIALOGUE_LIMITS.question ||
-      pending.current.has(key)
-    )
+      pendingRequests.has(key)
+    ) {
       return;
-    pending.current.add(key);
-    update((previous) => ({ ...previous, pending: true, error: '' }));
-    const history = session.turns
+    }
+    const currentKey = key;
+    pendingRequests.add(currentKey);
+    updateSession(currentKey, (previous) => ({
+      ...previous,
+      pending: true,
+      pendingQuestion: question,
+      error: '',
+    }));
+    const history = current.turns
       .slice(-PARTNER_DIALOGUE_LIMITS.history)
-      .map(({ question, answer }) => ({ question, answer }));
+      .map(({ question: q, answer }) => ({ question: q, answer }));
     try {
-      const reply = await ask({ ...target, question, history });
-      update((previous) => ({
+      const reply = await ask({ commissionId, partnerId, question, history });
+      updateSession(currentKey, (previous) => ({
         ...previous,
         draft: '',
         pending: false,
-        turns: [...previous.turns, { ...reply, question }],
+        pendingQuestion: '',
+        turns: [...previous.turns, { ...reply, id: `local-${++localTurnCounter}`, question }],
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       const known = Object.values(PARTNER_DIALOGUE_ERRORS).find((text) => message.endsWith(text));
-      update((previous) => ({
+      updateSession(currentKey, (previous) => ({
         ...previous,
         pending: false,
+        pendingQuestion: '',
         error: known ?? '未能取得回答。你可以重新发送问题。',
       }));
     } finally {
-      pending.current.delete(key);
+      pendingRequests.delete(currentKey);
     }
-  };
+  }, [ask, commissionId, key, partnerId]);
 
-  return {
-    session,
-    submit,
-    setDraft: (draft: string) => update((previous) => ({ ...previous, draft, error: '' })),
-  };
+  return { session, submit, setDraft };
 }
 
 export function PartnerDialogue({
+  target,
   name,
   commission,
-  dialogue,
+  ask,
+  loadHistory,
   supported,
   configured,
   onBack,
   onSettings,
   onReference,
 }: {
+  target: DialogueTarget;
   name: string;
   commission: string;
-  dialogue: ReturnType<typeof usePartnerDialogue>;
+  ask?: HostAPI['askPartner'];
+  loadHistory?: HostAPI['getPartnerDialogue'];
   supported: boolean;
   configured: boolean;
   onBack: () => void;
   onSettings: () => void;
   onReference: (reference: PartnerDialogueReference) => void;
 }) {
-  const { session, setDraft, submit } = dialogue;
+  const { session, setDraft, submit } = usePartnerDialogue(target, ask, loadHistory);
   const field = useRef<HTMLTextAreaElement>(null);
+  const latestTurn = useRef<HTMLLIElement>(null);
+  const previousTurnCount = useRef(session.turns.length);
   const fieldId = useId();
   const formAvailable = supported && configured;
   const canSend = formAvailable && !session.pending && Boolean(session.draft.trim());
+
   useEffect(() => {
     if (formAvailable && !session.pending) field.current?.focus();
   }, [formAvailable, session.pending]);
+
+  useEffect(() => {
+    if (session.turns.length > previousTurnCount.current) {
+      latestTurn.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+    previousTurnCount.current = session.turns.length;
+  }, [session.turns.length]);
 
   return (
     <section className="partner-dialogue">
@@ -113,8 +238,11 @@ export function PartnerDialogue({
       )}
       {session.turns.length > 0 && (
         <ol className="dialogue-transcript" aria-label="对话记录" aria-live="polite">
-          {session.turns.map(({ question, answer, references }, index) => (
-            <li key={index}>
+          {session.turns.map(({ id, question, answer, references }, index) => (
+            <li
+              key={id ?? `turn-${index}`}
+              ref={index === session.turns.length - 1 ? latestTurn : undefined}
+            >
               <p className="dialogue-question">
                 <strong>你</strong>
                 <span>{question}</span>
@@ -144,7 +272,7 @@ export function PartnerDialogue({
         <>
           <p className="dialogue-question">
             <strong>你</strong>
-            <span>{session.draft.trim()}</span>
+            <span>{session.pendingQuestion}</span>
           </p>
           <p className="dialogue-hint" role="status">
             正在等待{name}回答…

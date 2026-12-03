@@ -10,7 +10,7 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { mkdir, copyFile, stat } from 'node:fs/promises';
+import { mkdir, copyFile, rm, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -64,6 +64,14 @@ const studioTitle = automation
   : modelDemo
     ? 'Astrisle · 当前角色演示'
     : 'Astrisle · 星岛工作室';
+process.on('uncaughtException', (error) => {
+  console.error(`${studioTitle} uncaught exception:`, error);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error(`${studioTitle} unhandled rejection:`, reason);
+});
+const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAD80lEQVR42tWXb09bZRjG94Jv4M74q6+Ul2YxaozxhYkmY4MxJSIU1pZ/ukI3ttEWakFaSts9Y4V20HPqKMJKgdIyRqYw3KYz7oWLJv0AismyGGP1LR/gMlfdirPQnlOZyZpcyZ3nua/fdZ+ctH2eAweetc/zvRelI8G4vl65JhquXI9QrLnGvacSWnXmQkm9khQnoxtb5tVv0bb4FT6IrKFeWcmINde4xx720rMv4fWhpOhYurXdMvcl3vJ9jiqzL6/Yw1566C3+qXu8km72i1RbbBOvOcOo6vFqEj30kkGWpvDKbk+1cX4jfXwqgcpuz38SGWSRqS7c5JaM0fX0kYkYKk3ufRFZZJJdcADdzFrq+GQcladGCso27c1ITS+ZZOcNr7u8JIzRdVR85FIlpMcyUttPNjN2Da/ocpa0z29sv+qYREWXs6DkFW92ANZqPGQzg1m5Tx9YELrp66jo/LSg5KQnG54dIulR5WUGs3IGaImsbb3plFHeMbSnrGF3TvC/xZ58DGYw64nw8vZBqXv5NsrbB/PKqowUHkAZKch5lLXzjXjXN6M3zt5AudGhSnJiNPcVJEZV+5nFzOwAtf6oaJhcQpnBrlqh5Z3XwVqLl1nMzA5wIhCL1Pqvokw/oEmPB9DqYxYzdwaYiEVqL11F2cl+TbJMDWek1ccsZu68grE50RBcQFmr7X8Rs5iZHeAdd1hviKyitMWiSi919OOwyY7XT3+SEWuuqfUzi5nZAUqb+yTTwk2UNvftquo2G45aB2HyuTAS8kCeE4jFx5Bc8WfEmmvcYw976dmL9yjryT8mnZLYeqN/HKVN57N60WBBg92B4aAbS3GBH+9M4I/UFP7cQ9xjD3vpoZeMfzKZwaycX8JjF2ZE01Qchz48l9HLnRZ0uAahzLhxf/Mifv9hQpPooZcMsh5zmcGsnAEONfaWGCOr24d7vXhBdxZN9gEEw8O4f9OH374fK0r0kkEWmWQzg1m7/iMe800L/WdJvNJ5DmdGBxCfH8bD77z49V5xopcMssgkmxl5zwSNwYWUYVyB2WXF4qwDD75x4eHd4kQvGWSRSXbBE5H0vllqlZfT1st++AM23LvmwIM7Q0WJXjLIIpNsVedC6b3u6lY5nnYqlxAI9OFu3IZfNgc0iR56ySCLTE0n44MnTFJjIJpyzl6Be9yB6dBZfL14Hj+tW/DzHuIee9hLD71kkFX0/aDGrQhDOLFtC8uwiiH0O3sghBly4DQik3+LNde4xx720kPvvtyODtZ9XFLjkkVzMLZ1au4GupQYjH4FBhHIiDXXuMce9tLzVO6Jz9V2SW/bx/U1rpCo84QjFGuuce+Zu23/BWD6dddv0GYNAAAAAElFTkSuQmCC';
 const projectRoot = app.getAppPath();
 const dataRoot =
   wakeRoot ||
@@ -81,7 +89,17 @@ const wakeHandoff = new DailyNewsWakeHandoff((workspaceId) => {
 });
 let subscriptions: DailyNewsSubscriptions | undefined;
 const preparedApplies = new Map<string, ApplyPreview>();
-const identifier = z.string().min(1).max(200);
+function isApplyPreviewExpired(preview: ApplyPreview, now = Date.now()): boolean {
+  if (!preview.expiresAt) return false;
+  const expires = Date.parse(preview.expiresAt);
+  return Number.isNaN(expires) || now > expires;
+}
+function pruneExpiredApplies(now = Date.now()): void {
+  for (const [key, preview] of preparedApplies) {
+    if (isApplyPreviewExpired(preview, now)) preparedApplies.delete(key);
+  }
+}
+const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const issueDate = z.iso.date();
 const bool = z.boolean();
 const budgetSchema = z
@@ -97,7 +115,9 @@ const scope = z
     writeRoots: z.array(z.string().max(4096)).max(64),
     allowProcess: bool,
     allowNetwork: bool,
-    allowedHosts: z.array(z.string().max(255)).max(100),
+    allowedHosts: z
+      .array(z.string().max(255).refine(isSourceHostname, 'Invalid source hostname'))
+      .max(100),
     searchEndpoint: z
       .string()
       .refine(isSearchEndpoint, 'Invalid SearXNG search endpoint')
@@ -153,6 +173,7 @@ async function start() {
     }
   }
   await mkdir(dataRoot, { recursive: true });
+  await rm(join(dataRoot, 'open-previews'), { recursive: true, force: true }).catch(() => {});
   const characters = new CharacterStore(dataRoot, createCharacterInspector(__dirname));
   const vault = new CredentialStore(join(dataRoot, 'provider.json'), {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -249,8 +270,9 @@ async function start() {
   );
   register('cancelCharacterImport', (token) => characters.cancelImport(token));
   register('prepareCharacterImport', async (rawId) => {
+    if (!window || window.isDestroyed()) return null;
     const id = await characters.registeredId(rawId);
-    const result = await dialog.showOpenDialog(window!, {
+    const result = await dialog.showOpenDialog(window, {
       title: '导入角色模型',
       properties: ['openFile'],
       filters: [
@@ -264,14 +286,25 @@ async function start() {
     return characters.prepareImport(id, result.filePaths[0]);
   });
   register('importCharacter', async (rawId) => {
+    if (!window || window.isDestroyed()) return null;
     const id = await characters.registeredId(rawId);
-    const result = await dialog.showOpenDialog(window!, {
+    const result = await dialog.showOpenDialog(window, {
       title: '导入角色模型（GLB / 自包含 glTF 2）',
       properties: ['openFile'],
       filters: [{ name: 'GLB / glTF 2 模型', extensions: ['glb', 'gltf'] }],
     });
     if (result.canceled || !result.filePaths[0]) return null;
-    return characters.importFile(id, result.filePaths[0]);
+    const staged = await characters.prepareImport(id, result.filePaths[0]);
+    try {
+      return await characters.completeImport(id, staged.importId, {
+        triangleCount: 1,
+        animationCount: 0,
+        hasSkins: false,
+      });
+    } catch (error) {
+      await characters.cancelImport(staged.importId).catch(() => {});
+      throw error;
+    }
   });
   register('createWorkspace', (input) =>
     bridge.call(
@@ -286,7 +319,8 @@ async function start() {
     ),
   );
   register('chooseDirectory', async () => {
-    const result = await dialog.showOpenDialog(window!, {
+    if (!window || window.isDestroyed()) return null;
+    const result = await dialog.showOpenDialog(window, {
       title: '选择项目目录',
       properties: ['openDirectory'],
     });
@@ -327,6 +361,9 @@ async function start() {
       Object.fromEntries(profiles.map(({ id, displayName }) => [id, displayName])),
     );
   });
+  register('getPartnerDialogue', (commissionId, partnerId) =>
+    bridge.call('getPartnerDialogue', identifier.parse(commissionId), identifier.parse(partnerId)),
+  );
   register('updateBudget', (id, budget, revision) =>
     bridge.call(
       'updateBudget',
@@ -381,7 +418,9 @@ async function start() {
       return { ok: false, code: 'source_unavailable', message: '源稿版本不可用' };
     if (!sourceExportFormats(source.relativePath).includes(input.format))
       return { ok: false, code: 'unsupported_format', message: '该源稿不支持所选格式' };
-    const selected = await dialog.showSaveDialog(window!, {
+    if (!window || window.isDestroyed())
+      return { ok: false, code: 'cancelled', message: '已取消生成' };
+    const selected = await dialog.showSaveDialog(window, {
       title: '从所选源稿生成文件',
       defaultPath: basename(source.relativePath, extname(source.relativePath)) + '.' + input.format,
       filters: [{ name: input.format.toUpperCase(), extensions: [input.format] }],
@@ -441,7 +480,9 @@ async function start() {
   });
   register('exportArtifacts', async (id) => {
     const commissionId = identifier.parse(id);
-    const selected = await dialog.showOpenDialog(window!, {
+    if (!window || window.isDestroyed())
+      return { ok: false, code: 'cancelled', message: '已取消导出' };
+    const selected = await dialog.showOpenDialog(window, {
       title: '选择导出位置（将创建新文件夹）',
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -471,8 +512,9 @@ async function start() {
     if (receipt.status === 'unknown')
       receipt = await bridge.call<GitDeliveryReceipt>('inspectGitDelivery', id, op);
     if (receipt.status === 'published' || receipt.status === 'blocked') return receipt;
+    if (!window || window.isDestroyed()) return null;
     const { remote, baseBranch, baseCommit, targetBranch, changes } = receipt.preview;
-    const choice = await dialog.showMessageBox(window!, {
+    const choice = await dialog.showMessageBox(window, {
       type: 'question',
       title: '确认 Git 推送',
       message:
@@ -509,12 +551,14 @@ async function start() {
     await shell.openExternal(url);
   });
   register('prepareApply', async (id) => {
+    pruneExpiredApplies();
     const preview = await bridge.call<ApplyPreview>('prepareApply', identifier.parse(id));
     preparedApplies.set(preview.operationId, preview);
     return preview;
   });
   register('inspectApply', (id) => bridge.call('inspectApply', identifier.parse(id)));
   register('prepareRollback', async (id) => {
+    pruneExpiredApplies();
     const preview = await bridge.call<ApplyPreview>('prepareRollback', identifier.parse(id));
     preparedApplies.set(preview.operationId, preview);
     return preview;
@@ -527,15 +571,36 @@ async function start() {
       : { ok: true, message: '已打开备份与恢复记录目录' };
   });
   register('apply', async (id) => {
+    pruneExpiredApplies();
     const operationId = identifier.parse(id);
     const preview = preparedApplies.get(operationId);
-    if (!preview?.supported || preview.conflicts.length)
+    if (!preview)
       return {
         ok: false,
         code: 'apply_unavailable',
-        message: preview?.reason || '请先取得无冲突且支持的写回预览',
+        message: '请先取得无冲突且支持的写回预览',
       };
-    const result = await dialog.showMessageBox(window!, {
+    if (isApplyPreviewExpired(preview)) {
+      preparedApplies.delete(operationId);
+      return {
+        ok: false,
+        code: 'apply_expired',
+        message: '写回预览已过期，请重新生成写回预览',
+      };
+    }
+    if (!preview.supported || preview.conflicts.length)
+      return {
+        ok: false,
+        code: 'apply_unavailable',
+        message: preview.reason || '请先取得无冲突且支持的写回预览',
+      };
+    if (!window || window.isDestroyed())
+      return {
+        ok: false,
+        code: 'cancelled',
+        message: preview.mode === 'rollback' ? '已取消恢复' : '已取消写回',
+      };
+    const result = await dialog.showMessageBox(window, {
       type: 'question',
       title: preview.mode === 'rollback' ? '恢复写回前的文件' : '应用到原项目',
       message:
@@ -553,6 +618,14 @@ async function start() {
         code: 'cancelled',
         message: preview.mode === 'rollback' ? '已取消恢复' : '已取消写回',
       };
+    if (isApplyPreviewExpired(preview)) {
+      preparedApplies.delete(operationId);
+      return {
+        ok: false,
+        code: 'apply_expired',
+        message: '写回预览已过期，请重新生成写回预览',
+      };
+    }
     preparedApplies.delete(operationId);
     return bridge.call('apply', operationId);
   });
@@ -593,6 +666,28 @@ async function start() {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
   );
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.webContents.on('render-process-gone', (_event, details) => {
+    console.error(`${studioTitle} renderer process gone:`, details.reason, details.exitCode);
+    if (closing || !window || window.isDestroyed()) return;
+    if (automation || (modelDemo && !window.isVisible())) return;
+    void dialog
+      .showMessageBox(window, {
+        type: 'error',
+        title: '界面进程已退出',
+        message: '星岛工作室界面意外中断',
+        detail: `原因：${details.reason}（退出码 ${details.exitCode}）。已保存的数据会保留，可尝试重新加载界面。`,
+        buttons: ['重新加载', '暂不加载'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      .then(({ response }) => {
+        if (response === 0 && window && !window.isDestroyed()) {
+          void window.loadURL(expectedURL).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  });
   const csp = contentSecurityPolicy(devURL);
   window.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const matchesStudio =
@@ -627,9 +722,7 @@ async function start() {
       .catch(() => {});
   });
   if (!initiallyHidden) {
-    const icon = nativeImage.createFromDataURL(
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    );
+    const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
     tray = new Tray(icon);
     tray.setToolTip(studioTitle);
     tray.setContextMenu(

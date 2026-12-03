@@ -163,6 +163,16 @@ async function readText(file: string) {
     throw new ToolError('BINARY_FILE', 'Binary data requires artifact preview or inspect_delivery');
   return data.toString('utf8');
 }
+function redactJsonValue(value: unknown): unknown {
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactJsonValue(v);
+    return out;
+  }
+  return value;
+}
 function numeric(value: unknown, fallback: number, max: number) {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || Number(value) < 0 || Number(value) > max)
@@ -190,7 +200,8 @@ export function createExecutor(options: {
     );
   const worker = options.workerPath || path.join(options.projectRoot, 'workers/office/worker.py');
   const workerArgs = ['-I', worker];
-  let publishingProbe: Promise<{ available: boolean; detail: string }> | undefined;
+  let publishingAvailable: { available: true; detail: string } | undefined;
+  let publishingInFlight: Promise<{ available: boolean; detail: string }> | undefined;
   async function publishingCapability() {
     try {
       await Promise.all([fs.access(python), fs.access(worker)]);
@@ -217,6 +228,22 @@ export function createExecutor(options: {
       detail: 'Install workers/office/requirements.txt in the project-local Python environment.',
     };
   }
+  function probePublishing(): Promise<{ available: boolean; detail: string }> {
+    if (publishingAvailable) return Promise.resolve(publishingAvailable);
+    if (!publishingInFlight) {
+      publishingInFlight = publishingCapability()
+        .then((result) => {
+          if (result.available) {
+            publishingAvailable = { available: true, detail: result.detail };
+          }
+          return result;
+        })
+        .finally(() => {
+          publishingInFlight = undefined;
+        });
+    }
+    return publishingInFlight;
+  }
   return {
     definitions: () => structuredClone(definitions),
     async capabilities(): Promise<Capability[]> {
@@ -227,7 +254,7 @@ export function createExecutor(options: {
           () => false,
         ));
       const publishing = supervised
-        ? await (publishingProbe ??= publishingCapability())
+        ? await probePublishing()
         : {
             available: false,
             detail: 'Build the Windows process supervisor before using local publishing.',
@@ -383,17 +410,30 @@ export function createExecutor(options: {
               metadata: { ...result, output: undefined },
             };
           }
+          const metadata: Record<string, unknown> = {
+            stopStatus: result.stopStatus,
+            termination: result.termination,
+            exitCode: result.exitCode,
+          };
+          if (typeof parsed.format === 'string') metadata.format = parsed.format;
+          if (typeof parsed.sourceSha256 === 'string') metadata.sourceSha256 = parsed.sourceSha256;
+          if (typeof parsed.outputSha256 === 'string') metadata.outputSha256 = parsed.outputSha256;
+          if (parsed.verification && typeof parsed.verification === 'object') {
+            metadata.verification = redactJsonValue(parsed.verification);
+          }
+          if (
+            name === 'inspect_delivery' &&
+            parsed.document &&
+            typeof parsed.document === 'object'
+          ) {
+            metadata.document = redactJsonValue(parsed.document);
+          }
           return {
             ok: parsed.ok === true,
             output: bounded(redact(JSON.stringify(parsed))),
             files: parsed.ok && name === 'render_source' ? [request.output as string] : [],
             code: typeof parsed.code === 'string' ? parsed.code : undefined,
-            metadata: {
-              ...parsed,
-              stopStatus: result.stopStatus,
-              termination: result.termination,
-              exitCode: result.exitCode,
-            },
+            metadata,
           };
         }
         const writing = definition.effect === 'write',

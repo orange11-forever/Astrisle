@@ -171,4 +171,71 @@ describe('ambient scene frame budget', () => {
     expect(activity).toEqual([false, true, false]);
     stop();
   });
+
+  it('paces ambient frames on requestAnimationFrame with a 30fps accumulator when available', () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    let now = 0;
+    vi.stubGlobal('performance', { now: () => now });
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      callbacks.delete(id);
+    });
+
+    const frames: number[] = [];
+    const stop = scheduleSceneFrames(() => frames.push(now), {
+      active: true,
+      reduced: false,
+    });
+    expect(frames).toEqual([0]);
+    expect(callbacks.size).toBe(1);
+
+    // Simulate 60Hz VSync ticks for 1 second (60 ticks at 16.67ms each).
+    for (let i = 1; i <= 60; i++) {
+      now = i * (1000 / 60);
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(now);
+    }
+    expect(frames.length).toBeGreaterThanOrEqual(29);
+    expect(frames.length).toBeLessThanOrEqual(31);
+    expect(callbacks.size).toBe(1);
+
+    stop();
+    expect(callbacks.size).toBe(0);
+  });
+
+  it('does not schedule requestAnimationFrame when reduced motion or inactive', () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      callbacks.delete(id);
+    });
+
+    const frames: number[] = [];
+    const stopReduced = scheduleSceneFrames(() => frames.push(1), {
+      active: true,
+      reduced: true,
+    });
+    expect(frames).toEqual([1]);
+    expect(callbacks.size).toBe(0);
+    stopReduced();
+
+    const stopInactive = scheduleSceneFrames(() => frames.push(2), {
+      active: false,
+      reduced: false,
+    });
+    expect(frames).toEqual([1]);
+    expect(callbacks.size).toBe(0);
+    stopInactive();
+  });
 });

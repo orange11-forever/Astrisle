@@ -35,7 +35,7 @@ globalThis.FileReader ??= class FileReader {
 };
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const output = resolve(project, 'apps/client/public/models/blue-whale-girl.glb');
+const output = resolve(project, 'dist/exports/blue-whale-girl.glb');
 const compiled = await build({
   entryPoints: [resolve(project, 'apps/client/src/characters/blue-whale-girl.ts')],
   bundle: true,
