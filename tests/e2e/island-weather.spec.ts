@@ -113,40 +113,23 @@ test('observatory night shower fades stars under clouds, re-emerges on clearing,
 
   await expect.poll(async () => (await inspectWeatherScene(page))?.weather?.phase).toBe('clear');
 
-  // Visit Observatory at night and wait until boardwalk travel finishes arriving.
+  // Visit Observatory at night and wait until boardwalk travel reaches the deck (z = -6.22).
   await page.locator('select:has(option[value="observatory"])').selectOption('observatory');
   const skySelect = page.getByLabel('观星台天色');
   await expect(skySelect).toBeVisible();
   await skySelect.selectOption('night');
   await expect
-    .poll(async () => (await inspectWeatherScene(page))?.camera.target[2] ?? 0)
-    .toBeLessThan(-5);
-  let lastY = -999;
-  await expect
-    .poll(async () => {
-      const y = (await inspectWeatherScene(page))?.camera.target[1] ?? 0;
-      const settled = Math.abs(y - lastY) < 0.005;
-      lastY = y;
-      return settled;
-    })
-    .toBe(true);
+    .poll(async () => (await inspectWeatherScene(page, 0.1))?.camera.position[2] ?? 0)
+    .toBeLessThanOrEqual(-6.2);
 
-  // Rotate camera slightly to verify free look direction stays preserved across weather changes.
+  // Rotate camera slightly, then step OrbitControls damping deterministically so slow CI GPUs settle immediately.
   const canvas = page.locator('canvas');
   const box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.45);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.35, { steps: 6 });
   await page.mouse.up();
-  await expect
-    .poll(async () => {
-      const y = (await inspectWeatherScene(page))?.camera.target[1] ?? 0;
-      const settled = Math.abs(y - lastY) < 0.005;
-      lastY = y;
-      return settled;
-    })
-    .toBe(true);
-  const afterOrbit = (await inspectWeatherScene(page))!;
+  const afterOrbit = (await inspectWeatherScene(page, 10))!;
 
   // Switch to fixed-clock automatic weather cycle: 0ms (clear) -> 40s (rain) -> 68s (clearing) -> 85s (clear).
   const weatherSelect = page.getByLabel('观星台天气');

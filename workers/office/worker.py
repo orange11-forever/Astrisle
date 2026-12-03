@@ -3,8 +3,7 @@
 import base64
 import csv
 import hashlib
-from importlib.metadata import PackageNotFoundError, distribution
-from importlib.util import find_spec
+from importlib.util import find_spec, module_from_spec, spec_from_file_location
 import io
 import json
 import math
@@ -12,7 +11,6 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -24,7 +22,6 @@ MAX_SOURCE = 1024 * 1024
 MAX_FILE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_ENTRY_UNPACKED = 64 * 1024 * 1024
-MAX_AST = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 384 * 1024
 MAX_EMBEDDED_BYTES = 512 * 1024
 MAX_EMBEDDED_IMAGES = 8
@@ -284,39 +281,30 @@ def verification(doc, fmt, checks):
     return result
 
 
-def bundled_pandoc():
-    try:
-        package = distribution('pypandoc_binary')
-    except PackageNotFoundError as error:
-        raise DependencyError('Install workers/office/requirements.txt in the project virtual environment') from error
-    name = 'pandoc.exe' if os.name == 'nt' else 'pandoc'
-    path = Path(package.locate_file(f'pypandoc/files/{name}')).resolve()
-    if not path.is_relative_to(Path(sys.prefix).resolve()) or not path.is_file() or not os.access(path, os.X_OK):
-        raise DependencyError('Bundled Pandoc executable is missing from the project Python environment')
-    return path
+_MARKDOWN_RENDERER = None
+
+
+def _markdown_renderer():
+    global _MARKDOWN_RENDERER
+    if _MARKDOWN_RENDERER is None:
+        module_path = Path(__file__).resolve().with_name('markdown_render.py')
+        spec = spec_from_file_location('astrisle_office_markdown_render', module_path)
+        if spec is None or spec.loader is None:
+            raise DependencyError('Native Markdown renderer module is missing')
+        module = module_from_spec(spec)
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(spec.name, None)
+            raise
+        _MARKDOWN_RENDERER = module
+    return _MARKDOWN_RENDERER
 
 
 def capabilities():
-    missing = [module for module in ('docx', 'openpyxl', 'pptx') if find_spec(module) is None]
-    try:
-        bundled_pandoc()
-    except DependencyError:
-        missing.append('pypandoc_binary')
+    missing = [module for module in ('docx', 'openpyxl', 'pptx', 'PIL') if find_spec(module) is None]
     return {'ok': True, 'available': not missing, 'missing': missing}
-
-
-def run_pandoc(binary, args, source, stdout):
-    result = subprocess.run(
-        [str(binary), '--sandbox', '--fail-if-warnings', *args, '+RTS', '-M256M', '-RTS'],
-        input=source,
-        stdout=stdout,
-        stderr=subprocess.PIPE,
-        timeout=20,
-        check=False,
-    )
-    if result.returncode != 0:
-        detail = result.stderr[:1200].decode('utf-8', errors='replace').strip()
-        raise OfficeError(f'Pandoc conversion failed ({result.returncode}): {detail}')
 
 
 def read_embedded_image(target):
@@ -348,51 +336,16 @@ def read_embedded_image(target):
     return data
 
 
-def validate_markdown_ast(data):
-    nodes = [json.loads(data)]
-    image_count = 0
-    image_bytes = 0
-    image_hashes = set()
-    while nodes:
-        node = nodes.pop()
-        if isinstance(node, list):
-            nodes.extend(node)
-        elif isinstance(node, dict):
-            tag = node.get('t')
-            if tag in ('RawInline', 'RawBlock'):
-                raise OfficeError('Raw HTML is unsupported in native export')
-            if tag == 'Image':
-                image_count += 1
-                if image_count > MAX_EMBEDDED_IMAGES:
-                    raise OfficeError('Markdown sources support at most 8 embedded image references')
-                image = read_embedded_image(node['c'][-1][0])
-                image_bytes += len(image)
-                if image_bytes > MAX_EMBEDDED_BYTES:
-                    raise OfficeError('Embedded images exceed 512 KiB in total')
-                image_hashes.add(hashlib.sha256(image).hexdigest())
-            if tag == 'Link':
-                target = node['c'][-1][0]
-                if not target.startswith('#') and not web_link(target):
-                    raise OfficeError('Markdown links must use web, email or same-document targets')
-            nodes.extend(node.values())
-    return image_hashes
-
-
 def render_markdown(source, fmt, candidate):
-    binary = bundled_pandoc()
-    # Parse GFM with Pandoc itself to identify resources even in reference-style markup.
-    with tempfile.TemporaryFile(dir=candidate.parent) as ast_file:
-        run_pandoc(binary, ['--from=gfm-raw_html', '--to=json'], source, ast_file)
-        ast_file.seek(0)
-        ast = ast_file.read(MAX_AST + 1)
-    if len(ast) > MAX_AST:
-        raise OfficeError('Processed Markdown exceeds the document limit')
-    images = validate_markdown_ast(ast)
-    args = ['--from=json', f'--to={fmt}', f'--output={candidate}']
-    if fmt == 'pptx':
-        args.append('--slide-level=2')
-    run_pandoc(binary, args, ast, subprocess.DEVNULL)
-    return images
+    source_text = source.decode('utf-8-sig')
+    return _markdown_renderer().render_markdown_native(
+        source_text,
+        fmt,
+        candidate,
+        read_embedded_image=read_embedded_image,
+        web_link=web_link,
+        error_cls=OfficeError,
+    )
 
 
 def csv_number(value):

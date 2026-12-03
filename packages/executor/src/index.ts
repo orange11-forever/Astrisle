@@ -218,7 +218,7 @@ export function createExecutor(options: {
         return {
           available: true,
           detail:
-            'Bundled Pandoc and local Python render Markdown to DOCX/PPTX and CSV/TSV to XLSX; read back structure and independently check numeric source cells.',
+            'Local Python renders Markdown to DOCX/PPTX and CSV/TSV to XLSX; read back structure and independently check numeric source cells.',
         };
     } catch {
       // Report missing local setup or a failed worker probe.
