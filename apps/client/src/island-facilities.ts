@@ -1,17 +1,21 @@
 import type { GroundPoint } from './island-motion';
-import { glasshouseAisle, glasshouseYaw, nurseryBed } from './garden-access';
+import { glasshouseAisle, glasshouseYaw, nurseryBed, nurseryToWorld } from './garden-access';
+import { harborStreetZ, harborToWorld, harborYaw } from './harbor-layout';
 
-export type LeisureActivity = 'sit' | 'tea' | 'swing' | 'tend';
+export type LeisureActivity = 'sit' | 'tea' | 'swing' | 'tend' | 'shelter';
 export type FacilityId =
   | 'garden-bench'
   | 'tea-chair'
   | 'garden-swing'
   | 'nursery-bed'
-  | 'glasshouse-aisle';
+  | 'glasshouse-aisle'
+  | 'harbor-eave'
+  | 'glasshouse-porch';
 export interface IslandFacility {
   id: FacilityId;
   activity: LeisureActivity;
   name: string;
+  sheltered?: boolean;
   position: GroundPoint;
   approach: GroundPoint;
   yaw: number;
@@ -35,11 +39,34 @@ export const FACILITIES: Record<FacilityId, IslandFacility> = {
     id: 'glasshouse-aisle',
     activity: 'tend',
     name: '温室育苗台',
+    sheltered: true,
     position: glasshouseAisle,
     approach: glasshouseAisle,
     yaw: glasshouseYaw + Math.PI / 2,
     seatHeight: 0,
     duration: 12,
+  },
+  'harbor-eave': {
+    id: 'harbor-eave',
+    activity: 'shelter',
+    name: '花港屋檐',
+    sheltered: true,
+    position: harborToWorld([-1.8, harborStreetZ]),
+    approach: harborToWorld([-1.8, harborStreetZ]),
+    yaw: harborYaw,
+    seatHeight: 0,
+    duration: 24,
+  },
+  'glasshouse-porch': {
+    id: 'glasshouse-porch',
+    activity: 'shelter',
+    name: '温室门廊',
+    sheltered: true,
+    position: nurseryToWorld(0, 0.85),
+    approach: nurseryToWorld(0, 0.85),
+    yaw: glasshouseYaw,
+    seatHeight: 0,
+    duration: 24,
   },
   'garden-bench': {
     id: 'garden-bench',

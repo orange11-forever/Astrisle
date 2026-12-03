@@ -23,6 +23,10 @@ import type { CharacterMotion } from './characters/CharacterVisual';
 import { CosmicBackdrop, IslandSkyLighting } from './CosmicBackdrop';
 import type { IslandLight, IslandLightMode } from './island-daylight';
 import { useIslandLight } from './use-island-light';
+import { clearIslandWeather, type IslandWeather, type IslandWeatherMode } from './island-weather';
+import { useIslandWeather } from './use-island-weather';
+import { useWeatherAudio } from './island-weather-audio';
+import { IslandWeatherVisuals } from './IslandWeatherVisuals';
 import { OuterIslets } from './OuterIslets';
 import { IslandGlasshouse } from './IslandGlasshouse';
 import { nurseryWalkingHeight } from './garden-access';
@@ -411,6 +415,7 @@ function Avatar({
   preview = false,
   profile,
   life,
+  weather = clearIslandWeather,
 }: {
   home: GroundPoint;
   target?: GroundPoint;
@@ -423,6 +428,7 @@ function Avatar({
   preview?: boolean;
   profile: CharacterProfile;
   life: LeisureWorld;
+  weather?: IslandWeather;
 }) {
   const id = profile.id;
   const root = useRef<THREE.Group>(null);
@@ -462,6 +468,7 @@ function Avatar({
       active: activity,
       capable: motion.current.leisureCapable ?? false,
       visitingHarbor: !!walker.current.harborVisit,
+      sheltering: weather.shelterNeeded,
       reservations: life.reservations,
     });
     const facility = leisure.facility ? FACILITIES[leisure.facility] : undefined;
@@ -506,7 +513,7 @@ function Avatar({
     motion.current.phase = state.phase;
     motion.current.strength = state.strength;
     motion.current.leisure =
-      facility && weight > 0
+      facility && weight > 0 && facility.activity !== 'shelter'
         ? {
             activity: facility.activity,
             blend: weight,
@@ -526,11 +533,16 @@ function Avatar({
     if (labelRoot.current)
       labelRoot.current.position.y =
         2.12 + Math.max(0, (facility?.seatHeight ?? 0) - 0.18) * weight;
+    const sheltering = Boolean(
+      facility?.sheltered && weather.shelterNeeded && leisure.stage !== 'leaving',
+    );
     root.current.userData.activity = facility?.activity ?? 'walk';
     root.current.userData.activityStage = leisure.stage;
     root.current.userData.activityBlend = weight;
     root.current.userData.working = working;
     root.current.userData.thinking = waitingOnModel && working;
+    root.current.userData.sheltering = sheltering;
+    root.current.userData.shelterFacility = sheltering ? leisure.facility : undefined;
     const visit = state.harborVisit;
     root.current.userData.harborStage = visit?.stage;
     const walkingLabel = !visit
@@ -542,17 +554,25 @@ function Avatar({
             ? '走向潮池'
             : '走向花港'
           : '返回花园';
-    const description =
-      leisure.stage === 'approaching'
+    const shelterSpotLabel = facility?.id === 'harbor-eave' ? '屋檐避雨' : '温室避雨';
+    const description = sheltering
+      ? leisure.stage === 'approaching'
+        ? '避雨中'
+        : shelterSpotLabel
+      : leisure.stage === 'approaching'
         ? `走向${facility!.name}`
         : leisure.stage === 'settling'
           ? facility?.activity === 'tend'
             ? '俯身察看'
-            : '坐下休息'
+            : facility?.activity === 'shelter'
+              ? shelterSpotLabel
+              : '坐下休息'
           : leisure.stage === 'leaving'
             ? facility?.activity === 'tend'
               ? '收手'
-              : '起身'
+              : facility?.activity === 'shelter'
+                ? '离开避雨'
+                : '起身'
             : leisure.stage === 'enjoying'
               ? facility!.activity === 'tend'
                 ? '照看幼苗'
@@ -560,7 +580,9 @@ function Avatar({
                   ? '喝茶'
                   : facility!.activity === 'swing'
                     ? '荡秋千'
-                    : '小憩'
+                    : facility!.activity === 'shelter'
+                      ? shelterSpotLabel
+                      : '小憩'
               : reduced
                 ? '空闲'
                 : walkingLabel;
@@ -625,6 +647,7 @@ const World = memo(function World({
   focus,
   district,
   light,
+  weather,
   onVisitObservatory,
   characters,
   celebration,
@@ -641,10 +664,12 @@ const World = memo(function World({
   focus?: CharacterFocus;
   district?: StudioDistrict;
   light: IslandLight;
+  weather: IslandWeather;
   onVisitObservatory?: () => void;
   characters?: CharacterProfile[];
   celebration?: number | null;
 }) {
+  const activity = useSceneActivity();
   const director = useRef(emptyDirector());
   const previousWorkspaceId = useRef(workspaceId);
   const life = useMemo<LeisureWorld>(
@@ -740,13 +765,14 @@ const World = memo(function World({
   const placements = placeSceneActors(actors, intents);
   return (
     <>
-      <CosmicBackdrop reduced={reduced} light={light} />
+      <CosmicBackdrop reduced={reduced} light={light} weather={weather} />
       <HarborHorizon />
       <OuterIslets reduced={reduced} />
       <CoastalIslet />
       <HarborQuarter snapshot={snapshot} onPanel={onPanel} />
       <IslandGlasshouse />
-      <IslandSkyLighting light={light} />
+      <IslandSkyLighting light={light} weather={weather} />
+      <IslandWeatherVisuals weather={weather} light={light} reduced={reduced} active={activity} />
       <CameraRig reset={reset} fixed={fixed} reduced={reduced} district={district} />
       <IslandLandscape
         workspaceId={workspaceId}
@@ -754,6 +780,7 @@ const World = memo(function World({
         reduced={reduced}
         observatoryLampStrength={light.dusk * 0.55 + light.night}
         onVisitObservatory={district === 'observatory' ? undefined : onVisitObservatory}
+        weather={weather}
       />
       <IslandLeisure life={life} />
       {celebration != null && !reduced && <Confetti key={celebration} burst={celebration} />}
@@ -891,6 +918,7 @@ const World = memo(function World({
           task={task}
           {...placements.get(id)!}
           reduced={reduced}
+          weather={weather}
           onClick={id === 'user' ? undefined : () => onPartner(id)}
           dialogueAvailable={id !== 'user' && snapshot?.agents.some((agent) => agent.id === id)}
         />
@@ -923,6 +951,8 @@ class SceneBoundary extends Component<{ children: ReactNode }, { error: boolean 
 export const StudioScene = memo(function StudioScene(props: {
   workspaceId: string;
   lightMode?: IslandLightMode;
+  weatherMode?: IslandWeatherMode;
+  weatherMuted?: boolean;
   onVisitObservatory?: () => void;
   themeId?: IslandThemeId;
   snapshot?: ProjectSnapshot;
@@ -941,6 +971,17 @@ export const StudioScene = memo(function StudioScene(props: {
   const portal = useRef<HTMLDivElement>(null!);
   const active = useSceneActivity();
   const light = useIslandLight(props.lightMode ?? 'auto', active && !props.focus);
+  const weather = useIslandWeather(
+    props.weatherMode ?? 'clear',
+    active && !props.focus,
+    props.reduced,
+  );
+  useWeatherAudio({
+    rainIntensity: props.focus ? 0 : weather.rainIntensity,
+    muted: props.weatherMuted ?? false,
+    active: active && !props.focus,
+    reduced: props.reduced,
+  });
   const quality = props.quality ?? 'clear';
   const dpr = useScenePixelRatio(quality, portal);
   return (
@@ -949,6 +990,7 @@ export const StudioScene = memo(function StudioScene(props: {
         className="studio-canvas"
         data-island-theme={islandAppearance(props.workspaceId, props.themeId).id}
         data-light-phase={props.focus ? undefined : light.phase}
+        data-weather-phase={props.focus ? undefined : weather.phase}
         style={{ position: 'absolute', inset: 0 }}
       >
         <div
@@ -967,7 +1009,7 @@ export const StudioScene = memo(function StudioScene(props: {
             <SceneQualityContext.Provider value={quality}>
               <LabelPortal.Provider value={portal}>
                 <Suspense fallback={null}>
-                  <World {...props} light={light} />
+                  <World {...props} light={light} weather={weather} />
                 </Suspense>
               </LabelPortal.Provider>
             </SceneQualityContext.Provider>

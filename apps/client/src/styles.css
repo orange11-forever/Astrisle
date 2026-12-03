@@ -392,6 +392,10 @@ nav button.active {
   gap: 18px;
   pointer-events: none;
 }
+.stage-title > div:first-child {
+  min-width: 0;
+  max-width: 100%;
+}
 .stage-title h1 {
   font-family: StudioSerif, 'Microsoft YaHei UI', serif;
   font-weight: 500;
@@ -471,10 +475,21 @@ nav button.active {
 .stage-cosmic .scene-caption {
   color: #c3cfdb;
 }
-.stage-title .observatory-time {
+.stage-title .observatory-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+.stage-title .observatory-time,
+.stage-title .observatory-weather {
   pointer-events: auto;
   width: auto;
-  margin-top: 7px;
+  min-height: 28px;
+  margin-top: 0;
   padding: 3px 6px;
   border: 1px solid #6b7687;
   border-radius: 5px;
@@ -482,6 +497,30 @@ nav button.active {
   color: #edf0ef;
   font: inherit;
   font-size: 12px;
+  line-height: 1.4;
+}
+.stage-title .observatory-mute {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid #6b7687;
+  border-radius: 5px;
+  background: #19273b;
+  color: #edf0ef;
+  font-size: 12px;
+  line-height: 1;
+}
+.stage-title .observatory-mute:hover {
+  background: #243854;
+}
+.stage-title .observatory-mute[aria-pressed='true'] {
+  background: #2c3f57;
+  border-color: #93a7c2;
+  color: #c3cfdb;
 }
 .stage-cosmic .caption-line {
   background: #778bb0;
@@ -2485,6 +2524,9 @@ details > p {
   }
   .stage-title {
     top: 18px;
+  }
+  .stage-title .observatory-bar {
+    gap: 5px;
   }
   .stage-title h1 {
     font-size: 21px;

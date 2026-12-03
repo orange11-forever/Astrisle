@@ -39,6 +39,11 @@ export function releaseLeisure(state: LeisureState, reservations: Map<FacilityId
   state.elapsed = 0;
   state.wait = 7 + (state.cycle % 4);
 }
+export const SHELTER_FACILITIES: readonly FacilityId[] = [
+  'glasshouse-aisle',
+  'harbor-eave',
+  'glasshouse-porch',
+];
 const order: FacilityId[] = [
   'garden-bench',
   'tea-chair',
@@ -60,6 +65,7 @@ export function advanceLeisure(
     reduced: boolean;
     capable: boolean;
     visitingHarbor?: boolean;
+    sheltering?: boolean;
     reservations: Map<FacilityId, string>;
   },
 ): LeisureState {
@@ -79,9 +85,47 @@ export function advanceLeisure(
     if (state.blend > 0) leave();
     else releaseLeisure(state, reservations);
   }
+  if (
+    options.idle &&
+    options.sheltering &&
+    state.stage !== 'roaming' &&
+    state.stage !== 'leaving' &&
+    state.facility &&
+    !FACILITIES[state.facility].sheltered
+  ) {
+    if (state.blend > 0) leave();
+    else releaseLeisure(state, reservations);
+  }
+  if (
+    options.idle &&
+    !options.sheltering &&
+    state.stage !== 'roaming' &&
+    state.stage !== 'leaving' &&
+    state.facility &&
+    FACILITIES[state.facility].activity === 'shelter'
+  ) {
+    if (state.blend > 0) leave();
+    else releaseLeisure(state, reservations);
+  }
   state.elapsed += dt;
   if (state.stage === 'roaming') {
-    if (!options.idle || options.visitingHarbor) return state;
+    if (!options.idle) return state;
+    if (options.sheltering) {
+      const start = characterPersonality(state.id) % SHELTER_FACILITIES.length;
+      for (let offset = 0; offset < SHELTER_FACILITIES.length; offset++) {
+        const id = SHELTER_FACILITIES[(start + offset) % SHELTER_FACILITIES.length]!;
+        if (!reservations.has(id)) {
+          reservations.set(id, state.id);
+          state.facility = id;
+          state.stage = 'approaching';
+          state.elapsed = 0;
+          state.time = 0;
+          break;
+        }
+      }
+      return state;
+    }
+    if (options.visitingHarbor) return state;
     state.wait -= dt;
     if (state.wait > 0) return state;
     const index = state.cycle % order.length;
@@ -98,6 +142,7 @@ export function advanceLeisure(
     state.wait = 3;
   } else if (state.stage === 'approaching') {
     const facility = FACILITIES[state.facility!];
+    const maxApproachTime = options.sheltering && facility.sheltered ? 60 : 45;
     if (
       Math.hypot(
         options.position[0] - facility.approach[0],
@@ -106,7 +151,7 @@ export function advanceLeisure(
     ) {
       state.stage = 'settling';
       state.elapsed = 0;
-    } else if (state.elapsed > 45) releaseLeisure(state, reservations);
+    } else if (state.elapsed > maxApproachTime) releaseLeisure(state, reservations);
   } else if (state.stage === 'settling') {
     state.blend = ease(state.elapsed / 1.2);
     if (state.blend === 1) {
@@ -115,7 +160,11 @@ export function advanceLeisure(
     }
   } else if (state.stage === 'enjoying') {
     state.time += dt;
-    if (state.elapsed >= FACILITIES[state.facility!].duration) leave();
+    const facility = FACILITIES[state.facility!];
+    if (options.sheltering && facility.sheltered) {
+      return state;
+    }
+    if (state.elapsed >= facility.duration) leave();
   } else {
     state.blend = state.leaveBlend * (1 - ease(state.elapsed / 0.8));
     if (state.blend === 0) releaseLeisure(state, reservations);

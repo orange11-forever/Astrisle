@@ -16,6 +16,8 @@ import {
   PartyPopper,
   Plus,
   Settings2,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -33,6 +35,7 @@ import type {
 import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
 import type { StudioDistrict } from './StudioCamera';
 import type { IslandLightMode } from './island-daylight';
+import type { IslandWeatherMode } from './island-weather';
 import { ArtifactWebSources } from './ArtifactReview';
 import { ArtifactSourceExport } from './ArtifactSourceExport';
 import { artifactVersionFamilies } from '../../../packages/artifacts/src/history';
@@ -51,6 +54,7 @@ import {
   LightOptions,
   Modal,
   Status,
+  WeatherOptions,
   districtNames,
   isDistrict,
   panelTitles,
@@ -73,6 +77,13 @@ const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
 
 const islandThemeStorageKey = 'astrisle-island-themes';
 const lightStorageKey = 'astrisle-island-light-mode';
+const weatherModeStorageKey = 'astrisle.weatherMode';
+const weatherMutedStorageKey = 'astrisle.weatherMuted';
+const validWeatherModes: readonly IslandWeatherMode[] = ['clear', 'auto', 'rain', 'clearing'];
+
+function isIslandWeatherMode(value: string | null): value is IslandWeatherMode {
+  return value !== null && (validWeatherModes as readonly string[]).includes(value);
+}
 
 export function App() {
   const host = window.astrisle;
@@ -176,6 +187,37 @@ export function App() {
       localStorage.setItem(lightStorageKey, mode);
     } catch {
       showNotice('天色已应用到当前会话。无法保存到本机。');
+    }
+  };
+  const [weatherMode, setWeatherMode] = useState<IslandWeatherMode>(() => {
+    try {
+      const saved = localStorage.getItem(weatherModeStorageKey);
+      return isIslandWeatherMode(saved) ? saved : 'clear';
+    } catch {
+      return 'clear';
+    }
+  });
+  const changeWeatherMode = (mode: IslandWeatherMode) => {
+    setWeatherMode(mode);
+    try {
+      localStorage.setItem(weatherModeStorageKey, mode);
+    } catch {
+      showNotice('天气已应用到当前会话。无法保存到本机。');
+    }
+  };
+  const [weatherMuted, setWeatherMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(weatherMutedStorageKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const changeWeatherMuted = (muted: boolean) => {
+    setWeatherMuted(muted);
+    try {
+      localStorage.setItem(weatherMutedStorageKey, String(muted));
+    } catch {
+      showNotice('雨声设置已应用到当前会话。无法保存到本机。');
     }
   };
   const [viewpoint, setViewpoint] = useState<CharacterFocus | StudioDistrict>();
@@ -707,14 +749,38 @@ export function App() {
                     : snapshot?.commission.title || workspace?.name || '星岛工作室'}
             </h1>
             {!overview && !flat && district === 'observatory' && (
-              <select
-                className="observatory-time"
-                aria-label="观星台天色"
-                value={lightMode}
-                onChange={(event) => changeLightMode(event.target.value as IslandLightMode)}
-              >
-                <LightOptions />
-              </select>
+              <div className="observatory-bar">
+                <select
+                  className="observatory-time"
+                  aria-label="观星台天色"
+                  value={lightMode}
+                  onChange={(event) => changeLightMode(event.target.value as IslandLightMode)}
+                >
+                  <LightOptions />
+                </select>
+                <select
+                  className="observatory-weather"
+                  aria-label="观星台天气"
+                  value={weatherMode}
+                  onChange={(event) => changeWeatherMode(event.target.value as IslandWeatherMode)}
+                >
+                  <WeatherOptions />
+                </select>
+                <button
+                  type="button"
+                  className="observatory-mute"
+                  aria-pressed={weatherMuted}
+                  aria-label={weatherMuted ? '开启环境雨声' : '静音环境雨声'}
+                  title={weatherMuted ? '开启环境雨声' : '静音环境雨声'}
+                  onClick={() => changeWeatherMuted(!weatherMuted)}
+                >
+                  {weatherMuted ? (
+                    <VolumeX size={14} aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={14} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             )}
             {!overview && characterFocus && !flat && (
               <p>
@@ -779,6 +845,8 @@ export function App() {
               focus={characterFocus}
               district={district}
               lightMode={lightMode}
+              weatherMode={weatherMode}
+              weatherMuted={weatherMuted}
               onVisitObservatory={visitObservatory}
               characters={characters}
               celebration={celebration.burst}
@@ -1005,6 +1073,10 @@ export function App() {
                 onQuality={changeSceneQuality}
                 lightMode={lightMode}
                 onLightMode={changeLightMode}
+                weatherMode={weatherMode}
+                onWeatherMode={changeWeatherMode}
+                weatherMuted={weatherMuted}
+                onWeatherMuted={changeWeatherMuted}
                 workspace={workspace}
                 islandTheme={islandTheme}
                 onIslandTheme={changeIslandTheme}

@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { islandAppearance, type IslandThemeId } from './islands';
+import { clearIslandWeather, type IslandWeather } from './island-weather';
 import { PROMENADE_RADIUS } from './island-motion';
 import { FACILITIES, TEA_TABLE } from './island-facilities';
 import { gardenApproaches, nearGardenApproach, nearNurseryDeck } from './garden-access';
@@ -1044,18 +1045,97 @@ function mineralSurface(cliff: THREE.Mesh, palette: Palette): Surface {
   return finishSurface(parts);
 }
 
+const POND_RAIN_RING_GEOMETRY = (() => {
+  const geometry = new THREE.RingGeometry(0.032, 0.049, 18);
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+})();
+
+const POND_RAIN_SPOTS: readonly [x: number, z: number, phase: number][] = [
+  [-0.48, 0.06, 0.08],
+  [-0.18, -0.09, 0.27],
+  [0.08, 0.08, 0.45],
+  [0.35, -0.04, 0.62],
+  [0.58, 0.07, 0.79],
+  [-0.02, 0.01, 0.93],
+];
+
+const noopRaycast = () => {};
+
+const PondRainRipples = memo(function PondRainRipples({
+  rainIntensity,
+  seaRoughness,
+  reduced,
+}: {
+  rainIntensity: number;
+  seaRoughness: number;
+  reduced: boolean;
+}) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const elapsed = useRef(0);
+  const weatherRef = useRef({ rainIntensity, seaRoughness });
+  weatherRef.current = { rainIntensity, seaRoughness };
+
+  const writeRings = (time: number, intensity: number, roughness: number) => {
+    const instance = mesh.current;
+    if (!instance) return;
+    const speed = 1.05 + roughness * 0.9 + intensity * 0.85;
+    for (let i = 0; i < POND_RAIN_SPOTS.length; i++) {
+      const [x, z, phase] = POND_RAIN_SPOTS[i]!;
+      const cycle = reduced ? 0.35 + (i % 3) * 0.22 : (time * speed + phase) % 1;
+      const spread = 0.55 + cycle * (1.85 + intensity * 0.6);
+      dummy.position.set(x, POND_WATER_LEVEL + 0.004, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(spread, 1, spread * 0.62);
+      dummy.updateMatrix();
+      instance.setMatrixAt(i, dummy.matrix);
+    }
+    instance.instanceMatrix.needsUpdate = true;
+  };
+
+  useLayoutEffect(() => {
+    writeRings(elapsed.current, rainIntensity, seaRoughness);
+  }, [rainIntensity, seaRoughness, reduced]);
+
+  useFrame((_, delta) => {
+    if (reduced || !mesh.current) return;
+    elapsed.current += Math.min(Math.max(delta, 0), 0.05);
+    writeRings(elapsed.current, weatherRef.current.rainIntensity, weatherRef.current.seaRoughness);
+  });
+
+  return (
+    <instancedMesh
+      ref={mesh}
+      name="pond-rain-ripples"
+      args={[POND_RAIN_RING_GEOMETRY, undefined, POND_RAIN_SPOTS.length]}
+      renderOrder={2}
+      raycast={noopRaycast}
+    >
+      <meshBasicMaterial
+        color="#cde9ee"
+        transparent
+        opacity={THREE.MathUtils.clamp(0.18 + rainIntensity * 0.44, 0, 0.62)}
+        depthWrite={false}
+      />
+    </instancedMesh>
+  );
+});
+
 export const IslandLandscape = memo(function IslandLandscape({
   workspaceId,
   themeId,
   reduced,
   observatoryLampStrength = 0,
   onVisitObservatory,
+  weather = clearIslandWeather,
 }: {
   workspaceId: string;
   themeId?: IslandThemeId;
   reduced: boolean;
   observatoryLampStrength?: number;
   onVisitObservatory?: () => void;
+  weather?: IslandWeather;
 }) {
   const palette = useMemo(() => islandAppearance(workspaceId, themeId), [workspaceId, themeId]);
   const { surface, minerals } = useMemo(() => {
@@ -1068,8 +1148,49 @@ export const IslandLandscape = memo(function IslandLandscape({
   }, [palette]);
   const water = useMemo(() => createPondWater(palette.water), [palette.water]);
   const ripples = useMemo(createPondRipples, []);
+  const rippleMesh = useRef<THREE.Mesh>(null);
+  const rippleElapsed = useRef(0);
+  const weatherRef = useRef(weather);
+  weatherRef.current = weather;
   useEffect(() => () => water.dispose(), [water]);
   useEffect(() => () => ripples.dispose(), [ripples]);
+  const waterTint = useMemo(() => {
+    if (weather.seaRoughness <= 0) return '#ffffff';
+    const color = new THREE.Color('#ffffff').lerp(
+      new THREE.Color('#86a2bd'),
+      weather.seaRoughness * 0.45,
+    );
+    return `#${color.getHexString()}`;
+  }, [weather.seaRoughness]);
+  const pondUserData = useMemo(
+    () => ({
+      seaRoughness: weather.seaRoughness,
+      rainIntensity: weather.rainIntensity,
+    }),
+    [weather.seaRoughness, weather.rainIntensity],
+  );
+  useLayoutEffect(() => {
+    if (!rippleMesh.current) return;
+    if (reduced || (weather.seaRoughness <= 0 && weather.rainIntensity <= 0)) {
+      rippleMesh.current.scale.set(1, 1, 1);
+      rippleMesh.current.position.set(0, 0, 0);
+    }
+  }, [reduced, weather.seaRoughness, weather.rainIntensity]);
+  useFrame((_, delta) => {
+    if (!rippleMesh.current || reduced) return;
+    const { seaRoughness, rainIntensity } = weatherRef.current;
+    const chop = Math.max(seaRoughness, rainIntensity);
+    if (chop <= 0.001) return;
+    const speed = 1.6 + seaRoughness * 2.4 + rainIntensity * 2.2;
+    rippleElapsed.current += Math.min(Math.max(delta, 0), 0.05) * speed;
+    const t = rippleElapsed.current;
+    rippleMesh.current.scale.set(
+      1 + Math.sin(t) * 0.032 * chop,
+      1,
+      1 + Math.cos(t * 1.15) * 0.045 * chop,
+    );
+    rippleMesh.current.position.set(Math.sin(t * 0.7) * 0.014 * chop, 0, 0);
+  });
   return (
     <group name="island-landscape">
       <ObservatoryDeck lampStrength={observatoryLampStrength} onVisit={onVisitObservatory} />
@@ -1088,19 +1209,32 @@ export const IslandLandscape = memo(function IslandLandscape({
           flatShading
         />
       </mesh>
-      <group name="garden-pond" position={POND_CENTER} rotation={[0, POND_BEARING, 0]}>
+      <group
+        name="garden-pond"
+        userData={pondUserData}
+        position={POND_CENTER}
+        rotation={[0, POND_BEARING, 0]}
+      >
         <mesh geometry={water} receiveShadow renderOrder={1}>
           <meshStandardMaterial
+            color={waterTint}
             vertexColors
             transparent
             depthWrite={false}
-            metalness={0.13}
-            roughness={0.24}
+            metalness={0.13 + weather.seaRoughness * 0.06}
+            roughness={0.24 + weather.seaRoughness * 0.14}
           />
         </mesh>
-        <mesh geometry={ripples} renderOrder={2}>
+        <mesh ref={rippleMesh} geometry={ripples} renderOrder={2}>
           <meshBasicMaterial vertexColors transparent depthWrite={false} />
         </mesh>
+        {weather.rainIntensity > 0.02 && (
+          <PondRainRipples
+            rainIntensity={weather.rainIntensity}
+            seaRoughness={weather.seaRoughness}
+            reduced={reduced}
+          />
+        )}
       </group>
       <Pennant position={[-6.0, 0, 6.45]} palette={palette} reduced={reduced} />
       <TeaGardenDressing />
