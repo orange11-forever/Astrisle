@@ -1,0 +1,336 @@
+/* Responsive adaptations for narrow desktop and mobile (390x844) */
+@media (max-width: 1050px) {
+  .topbar {
+    gap: 8px;
+  }
+
+  .hud-cluster {
+    gap: 6px;
+    padding: 4px 8px;
+  }
+
+  .island-switcher .select-pill-compact > select {
+    width: 112px;
+  }
+
+  .connection {
+    font-size: 10.5px;
+  }
+
+  .stage-title h1 {
+    font-size: 21px;
+  }
+}
+
+@media (max-width: 900px) {
+  .flat-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 800px) {
+  .connection,
+  .panel-toggle span {
+    display: none;
+  }
+
+  .create-island {
+    font-size: 11.5px;
+    padding: 6px 9px;
+  }
+
+  .commission-dock,
+  .archipelago-dock {
+    bottom: 68px;
+    max-width: calc(100% - 40px);
+  }
+
+  .scene-caption {
+    bottom: 132px;
+  }
+
+  .stage:has(.empty-dock) .scene-caption.camera-hint {
+    bottom: 122px;
+  }
+}
+
+@media (min-width: 365px) and (max-width: 800px) {
+  .commission-dock.empty-dock {
+    bottom: 18px;
+  }
+
+  .stage:has(.empty-dock) .scene-caption.camera-hint {
+    bottom: 68px;
+  }
+}
+
+@media (max-width: 700px) {
+  .studio {
+    --hud-gap: 10px;
+    min-height: 620px;
+  }
+
+  .topbar {
+    top: 10px;
+    left: 8px;
+    right: 8px;
+    gap: 4px;
+  }
+
+  .hud-cluster {
+    min-height: 40px;
+    padding: 3px 5px;
+    gap: 3px;
+  }
+
+  .topbar > .hud-cluster:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .topbar > .hud-cluster:last-child {
+    flex: 0 0 auto;
+  }
+
+  .hud-divider {
+    display: none;
+  }
+
+  .brand {
+    gap: 4px;
+    padding-right: 2px;
+  }
+
+  .brand-orbit {
+    width: 20px;
+    height: 20px;
+  }
+
+  .brand > span:last-child {
+    font-size: 14.5px;
+  }
+
+  .brand small {
+    display: none;
+  }
+
+  .island-switcher > svg {
+    display: none;
+  }
+
+  .island-switcher .select-pill-compact > select {
+    width: clamp(54px, 16vw, 86px);
+    font-size: 11px;
+    padding: 4px 18px 4px 5px;
+  }
+
+  .island-switcher > button {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+
+  .create-island {
+    font-size: 0;
+    gap: 0;
+    padding: 7px;
+    min-width: 32px;
+  }
+
+  .create-island svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .panel-toggle {
+    padding: 6px 8px;
+  }
+
+  /* Compact horizontal nav strip below top capsules on mobile */
+  .navigator {
+    top: 60px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 6px;
+    gap: 4px;
+    border-radius: 14px;
+  }
+
+  .rail-tools {
+    flex-direction: row;
+    gap: 2px;
+  }
+
+  .rail-tools button {
+    min-height: 34px;
+    width: 34px;
+    padding: 6px;
+  }
+
+  .studio:not(.navigator-open) .navigator nav {
+    flex-direction: row;
+    flex: 1;
+    justify-content: space-evenly;
+    border-top: 0;
+    border-left: 1px solid var(--divider);
+    padding: 0 0 0 4px;
+    gap: 2px;
+  }
+
+  .navigator nav button {
+    min-height: 34px;
+    min-width: 34px;
+    padding: 6px;
+  }
+
+  .navigator nav button svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .navigator-open .navigator {
+    top: 60px;
+    left: 10px;
+    right: auto;
+    bottom: 10px;
+    width: min(260px, calc(100vw - 20px));
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .navigator-open .navigator nav {
+    flex-direction: column;
+    flex: 0;
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .stage-title {
+    top: 114px;
+    left: 14px;
+    right: 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .stage-title h1 {
+    font-size: 20px;
+  }
+
+  .stage-title p {
+    font-size: 11px;
+    max-width: 34ch;
+  }
+
+  .completion-note {
+    top: 158px;
+    left: 14px;
+  }
+
+  .commission-dock,
+  .archipelago-dock {
+    left: 12px;
+    bottom: 66px;
+    max-width: calc(100% - 24px);
+    padding: 7px 9px 7px 11px;
+    gap: 8px;
+  }
+
+  .archipelago-dock {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+
+  .archipelago-dock > div {
+    grid-column: 1 / -1;
+  }
+
+  .archipelago-dock > button:last-child {
+    justify-self: end;
+  }
+
+  .view-controls {
+    right: 12px;
+    bottom: 12px;
+    max-width: calc(100% - 24px);
+  }
+
+  .view-controls .select-pill-compact > select {
+    min-width: 84px;
+    max-width: 116px;
+  }
+
+  .scene-caption {
+    left: 14px;
+    bottom: 132px;
+    font-size: 10px;
+  }
+
+  .inspector {
+    top: 112px;
+    right: 10px;
+    bottom: 10px;
+    width: calc(100vw - 20px);
+    max-width: none;
+  }
+
+  .inspector-resize-handle,
+  .inspector-wide-toggle {
+    display: none;
+  }
+
+  .inspector-header {
+    padding: 12px 14px 12px 16px;
+  }
+
+  .inspector-body {
+    padding: 16px;
+  }
+
+  .notice {
+    top: 114px;
+    max-width: calc(100vw - 20px);
+  }
+
+  .modal {
+    padding: 20px;
+    max-height: calc(100dvh - 24px);
+  }
+
+  .writeback-diff-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .writeback-files li {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .scene-label {
+    transform: scale(0.76);
+  }
+
+  .flat-world {
+    padding: 112px 14px 144px;
+  }
+}
+
+@media (max-width: 410px) {
+  .brand-orbit {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

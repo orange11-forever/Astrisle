@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react';
-import { ArrowLeft, Send } from 'lucide-react';
+import { ArrowLeft, Compass, FileCheck2, FileText, Layers, Send } from 'lucide-react';
 import type {
   HostAPI,
   PartnerDialogueRecord,
@@ -257,6 +257,15 @@ export function PartnerDialogue({
                     {references.map((reference) => (
                       <li key={`${reference.kind}:${reference.id}`}>
                         <button type="button" onClick={() => onReference(reference)}>
+                          {reference.kind === 'commission' ? (
+                            <Compass size={13} aria-hidden="true" />
+                          ) : reference.kind === 'task' ? (
+                            <Layers size={13} aria-hidden="true" />
+                          ) : reference.kind === 'evidence' ? (
+                            <FileCheck2 size={13} aria-hidden="true" />
+                          ) : (
+                            <FileText size={13} aria-hidden="true" />
+                          )}
                           {reference.label}
                         </button>
                       </li>

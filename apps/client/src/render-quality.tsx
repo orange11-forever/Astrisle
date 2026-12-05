@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useState } from 'react';
 import type { RefObject } from 'react';
 import * as THREE from 'three';
+import { SelectPill } from './components/StudioPrimitives';
 
 export type SceneQuality = 'balanced' | 'clear';
 export const SceneQualityContext = createContext<SceneQuality>('clear');
@@ -80,15 +81,17 @@ export function SceneQualitySelect({
   return (
     <>
       <label htmlFor="scene-quality">场景画质</label>
-      <select
-        id="scene-quality"
-        value={value}
-        aria-describedby="scene-quality-hint"
-        onChange={(event) => onChange(event.target.value === 'balanced' ? 'balanced' : 'clear')}
-      >
-        <option value="clear">清晰（推荐）</option>
-        <option value="balanced">均衡</option>
-      </select>
+      <SelectPill>
+        <select
+          id="scene-quality"
+          value={value}
+          aria-describedby="scene-quality-hint"
+          onChange={(event) => onChange(event.target.value === 'balanced' ? 'balanced' : 'clear')}
+        >
+          <option value="clear">清晰（推荐）</option>
+          <option value="balanced">均衡</option>
+        </select>
+      </SelectPill>
       <p className="quiet" id="scene-quality-hint">
         清晰模式优先模型边缘和贴图细节，均衡模式减少渲染负担。
       </p>

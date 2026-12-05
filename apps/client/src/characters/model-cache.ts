@@ -191,7 +191,37 @@ export function createCharacterModelCache(loadBytes: (assetId: string) => Promis
   };
 }
 
-export const characterModelCache = createCharacterModelCache(async (assetId) => {
-  if (!window.astrisle?.loadCharacterModel) throw new Error('请在 Astrisle 桌面版加载本地角色模型');
-  return window.astrisle.loadCharacterModel(assetId);
-});
+export const BUILTIN_DEFAULT_MODEL_ID = 'builtin-default-maid';
+export const BUILTIN_DEFAULT_ROTATION_Y = 270;
+const BUILTIN_DEFAULT_MODEL_URL = './models/default-maid.glb';
+
+export async function loadCharacterModelBytes(
+  assetId: string,
+  env?: {
+    protocol?: string;
+    fetchBytes?: (url: string) => Promise<Uint8Array>;
+    hostLoad?: (id: string) => Promise<Uint8Array>;
+  },
+): Promise<Uint8Array> {
+  const protocol = env?.protocol ?? (typeof window !== 'undefined' ? window.location.protocol : '');
+  const hostLoad =
+    env?.hostLoad ??
+    (typeof window !== 'undefined' ? window.astrisle?.loadCharacterModel : undefined);
+  if (assetId === BUILTIN_DEFAULT_MODEL_ID) {
+    if (protocol === 'file:' && hostLoad) {
+      return hostLoad(assetId);
+    }
+    if (env?.fetchBytes) {
+      return env.fetchBytes(BUILTIN_DEFAULT_MODEL_URL);
+    }
+    const response = await fetch(BUILTIN_DEFAULT_MODEL_URL);
+    if (!response.ok) throw new Error('内置默认角色模型加载失败');
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  if (!hostLoad) throw new Error('请在 Astrisle 桌面版加载本地角色模型');
+  return hostLoad(assetId);
+}
+
+export const characterModelCache = createCharacterModelCache((assetId) =>
+  loadCharacterModelBytes(assetId),
+);

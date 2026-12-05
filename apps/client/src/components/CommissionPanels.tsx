@@ -25,6 +25,7 @@ import { CommissionActivity } from '../CommissionActivity';
 import { GitDeliveryPanel } from '../GitDeliveryPanel';
 import { WritebackHistory } from '../WritebackHistory';
 import { Empty, Status } from './StudioPrimitives';
+import { evidenceKindLabel, parseEvidenceDetail, taskKindLabel } from './evidence-format';
 
 type RunAction = (
   action: () => Promise<CommandResult | unknown>,
@@ -48,12 +49,28 @@ export const GoalPanel = memo(function GoalPanel({
   onOpenTask: (taskId: string) => void;
   run: RunAction;
 }) {
+  const passedCount = snapshot.tasks.filter((t) => t.status === 'passed').length;
+  const totalCount = snapshot.tasks.length;
+  const progressPercent = totalCount > 0 ? Math.round((passedCount / totalCount) * 100) : 0;
   return (
     <>
       <div className="goal-summary">
         <Status value={snapshot.commission.status} />
         <h3>{snapshot.commission.title}</h3>
         <p>{snapshot.commission.goal}</p>
+        {totalCount > 0 && (
+          <div className="goal-progress">
+            <div className="goal-progress-meta">
+              <span>整体进度</span>
+              <span>
+                {passedCount} / {totalCount} 项完成（{progressPercent}%）
+              </span>
+            </div>
+            <div className="progress-track" aria-hidden="true">
+              <span style={{ width: `${progressPercent}%` }} />
+            </div>
+          </div>
+        )}
       </div>
       <CommissionActivity
         key={commissionId}
@@ -169,7 +186,6 @@ export const TasksPanel = memo(function TasksPanel({
   onOpenDialogue: (partnerId: string) => void;
   onOpenEvidence: () => void;
 }) {
-  const task = snapshot.tasks.find((t) => t.id === taskId);
   return (
     <>
       {commissionPartners.length > 0 && (
@@ -184,7 +200,15 @@ export const TasksPanel = memo(function TasksPanel({
                 aria-label={`与${name}对话`}
                 onClick={() => onOpenDialogue(id)}
               >
-                <span>{name}</span>
+                <span className="dialogue-entry-identity">
+                  <span
+                    className={`partner-small ${id === 'mori' || id === 'luma' ? id : 'custom-partner'}`}
+                    aria-hidden="true"
+                  >
+                    {[...name][0]}
+                  </span>
+                  <span>{name}</span>
+                </span>
                 <MessageCircle size={15} aria-hidden="true" />
               </button>
             );
@@ -194,48 +218,56 @@ export const TasksPanel = memo(function TasksPanel({
       {snapshot.tasks.length === 0 ? (
         <Empty title="还没有任务">计划生成后可查看每项任务的进度。</Empty>
       ) : (
-        snapshot.tasks.map((t) => (
-          <button
-            className={`task-row ${taskId === t.id ? 'selected' : ''}`}
-            key={t.id}
-            onClick={() => onSelectTask(t.id)}
-          >
-            <span
-              className={`partner-small ${t.agentId === 'mori' || t.agentId === 'luma' ? t.agentId : 'custom-partner'}`}
-            >
-              {[...characterName(t.agentId)][0]}
-            </span>
-            <span>
-              <b>{t.title}</b>
-              <small>
-                {characterName(t.agentId)} · {t.kind}
-              </small>
-              <Status value={t.status} />
-            </span>
-            <ChevronRight size={15} />
-          </button>
-        ))
-      )}
-      {task && (
-        <section className="task-detail" id="focused-task-detail" tabIndex={-1}>
-          <h3>{task.title}</h3>
-          <p>{task.description}</p>
-          <h4>当前步骤</h4>
-          <p>{task.step || '尚未开始'}</p>
-          {task.error && <p className="error-text">{task.error}</p>}
-          <h4>依赖</h4>
-          <p>
-            {task.dependencies
-              .map((id) => snapshot.tasks.find((t) => t.id === id)?.title || id)
-              .join('、') || '无前置任务'}
-          </p>
-          <h4>使用的版本</h4>
-          <p className="code-text">{task.inputVersions.join('\n') || '无'}</p>
-          <button onClick={onOpenEvidence}>
-            查看检查记录
-            <ArrowRight size={14} />
-          </button>
-        </section>
+        <div className="task-list">
+          {snapshot.tasks.map((t) => {
+            const isSelected = taskId === t.id;
+            return (
+              <div className={`task-card ${isSelected ? 'selected' : ''}`} key={t.id}>
+                <button
+                  type="button"
+                  className={`task-row ${isSelected ? 'selected' : ''}`}
+                  aria-expanded={isSelected}
+                  onClick={() => onSelectTask(isSelected ? '' : t.id)}
+                >
+                  <span
+                    className={`partner-small ${t.agentId === 'mori' || t.agentId === 'luma' ? t.agentId : 'custom-partner'}`}
+                  >
+                    {[...characterName(t.agentId)][0]}
+                  </span>
+                  <span>
+                    <b>{t.title}</b>
+                    <small>
+                      {characterName(t.agentId)} · {taskKindLabel(t.kind)}
+                    </small>
+                    <Status value={t.status} />
+                  </span>
+                  <ChevronRight className="task-row-chevron" size={15} aria-hidden="true" />
+                </button>
+                {isSelected && (
+                  <section className="task-detail" id="focused-task-detail" tabIndex={-1}>
+                    <h3>{t.title}</h3>
+                    <p>{t.description}</p>
+                    <h4>当前步骤</h4>
+                    <p>{t.step || '尚未开始'}</p>
+                    {t.error && <p className="error-text">{t.error}</p>}
+                    <h4>依赖</h4>
+                    <p>
+                      {t.dependencies
+                        .map((id) => snapshot.tasks.find((item) => item.id === id)?.title || id)
+                        .join('、') || '无前置任务'}
+                    </p>
+                    <h4>使用的版本</h4>
+                    <p className="code-text">{t.inputVersions.join('\n') || '无'}</p>
+                    <button type="button" onClick={onOpenEvidence}>
+                      查看检查记录
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </button>
+                  </section>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </>
   );
@@ -350,21 +382,54 @@ export const EvidencePanel = memo(function EvidencePanel({
       {evidence.length === 0 ? (
         <Empty title="还没有检查记录">实际检查完成后，结果和完整输出会保存在这里。</Empty>
       ) : (
-        evidence.map((e) => (
-          <details className="evidence" key={e.id} id={`evidence-${e.id}`}>
-            <summary>
-              <span>
-                <b>{e.summary}</b>
-                <small>
-                  {e.kind} · {new Date(e.createdAt).toLocaleTimeString('zh-CN')}
-                </small>
-              </span>
-              <Status value={e.status} />
-            </summary>
-            <pre>{e.detail}</pre>
-            <p className="code-text">{e.artifactVersionIds.join('\n')}</p>
-          </details>
-        ))
+        evidence.map((e) => {
+          const structured = parseEvidenceDetail(e.detail);
+          return (
+            <details className="evidence" key={e.id} id={`evidence-${e.id}`}>
+              <summary>
+                <span>
+                  <b>{e.summary}</b>
+                  <small>
+                    {evidenceKindLabel(e.kind)} ·{' '}
+                    {new Date(e.createdAt).toLocaleTimeString('zh-CN')}
+                  </small>
+                </span>
+                <Status value={e.status} />
+              </summary>
+              {structured ? (
+                <>
+                  <div className="evidence-summary">
+                    {structured.fields.length > 0 && (
+                      <dl className="evidence-summary-fields">
+                        {structured.fields.map((field) => (
+                          <div
+                            key={`${field.label}:${field.value}`}
+                            style={{ display: 'contents' }}
+                          >
+                            <dt>{field.label}</dt>
+                            <dd>{field.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                    {structured.preview && (
+                      <p className="evidence-summary-preview">{structured.preview}</p>
+                    )}
+                  </div>
+                  <details className="evidence-raw">
+                    <summary>查看原始详情</summary>
+                    <pre>{e.detail}</pre>
+                  </details>
+                </>
+              ) : (
+                <pre>{e.detail}</pre>
+              )}
+              {e.artifactVersionIds.length > 0 && (
+                <p className="code-text">{e.artifactVersionIds.join('\n')}</p>
+              )}
+            </details>
+          );
+        })
       )}
     </>
   );

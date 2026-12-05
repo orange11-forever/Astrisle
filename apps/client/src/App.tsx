@@ -1,27 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Archive,
-  ArrowLeft,
-  ArrowRight,
-  Compass,
-  FileCheck2,
-  FolderOpen,
-  Inbox,
-  Layers,
-  ListTodo,
-  Map as MapIcon,
-  Maximize2,
-  Newspaper,
-  PanelRightOpen,
-  PartyPopper,
-  Plus,
-  Settings2,
-  Volume2,
-  VolumeX,
-  X,
-  ZoomIn,
-} from 'lucide-react';
-import astrisleMark from '../../../docs/assets/astrisle-logo.svg';
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { ArrowLeft, FolderOpen, Maximize2, Minimize2, X } from 'lucide-react';
 import type {
   ApplyPreview,
   ArtifactPreview,
@@ -34,8 +22,6 @@ import type {
 } from '@astrisle/contracts';
 import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
 import type { StudioDistrict } from './StudioCamera';
-import type { IslandLightMode } from './island-daylight';
-import type { IslandWeatherMode } from './island-weather';
 import { ArtifactWebSources } from './ArtifactReview';
 import { ArtifactSourceExport } from './ArtifactSourceExport';
 import { artifactVersionFamilies } from '../../../packages/artifacts/src/history';
@@ -43,23 +29,19 @@ import { DailyNewsPanel, supportsDailyNews } from './DailyNewsPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PartnerDialogue, type DialogueTarget } from './PartnerDialogue';
 import { WritebackPreview } from './WritebackHistory';
-import type { SceneQuality } from './render-quality';
 import type { CharacterFocus, Panel } from './Scene';
 import { useCompletionCelebration } from './celebration';
 import { deriveDockAction, syncBootstrapCommission } from './dock-status';
-import { islandAppearance, parseIslandThemeOverrides } from './islands';
-import type { IslandThemeId } from './islands';
-import {
-  Empty,
-  LightOptions,
-  Modal,
-  Status,
-  WeatherOptions,
-  districtNames,
-  isDistrict,
-  panelTitles,
-  statusText,
-} from './components/StudioPrimitives';
+import { islandAppearance } from './islands';
+import { resolveEscAction } from './hooks/overlay-shortcuts';
+import { useStudioAtmosphere } from './hooks/useStudioAtmosphere';
+import { useStudioPreferences } from './hooks/useStudioPreferences';
+import { Empty, Modal, Status, isDistrict, panelTitles } from './components/StudioPrimitives';
+import { TopHud } from './components/TopHud';
+import { NavRail } from './components/NavRail';
+import { StageControls, StageTitle } from './components/StageHud';
+import { FlatWorkbench } from './components/FlatWorkbench';
+import { NoticeToast } from './components/NoticeToast';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { CommissionModal } from './components/CommissionModal';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -75,16 +57,6 @@ const StudioScene = lazy(() => import('./Scene').then((m) => ({ default: m.Studi
 const Archipelago = lazy(() => import('./Archipelago').then((m) => ({ default: m.Archipelago })));
 const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
 
-const islandThemeStorageKey = 'astrisle-island-themes';
-const lightStorageKey = 'astrisle-island-light-mode';
-const weatherModeStorageKey = 'astrisle.weatherMode';
-const weatherMutedStorageKey = 'astrisle.weatherMuted';
-const validWeatherModes: readonly IslandWeatherMode[] = ['clear', 'auto', 'rain', 'clearing'];
-
-function isIslandWeatherMode(value: string | null): value is IslandWeatherMode {
-  return value !== null && (validWeatherModes as readonly string[]).includes(value);
-}
-
 export function App() {
   const host = window.astrisle;
   const [bootstrap, setBootstrap] = useState<Bootstrap>();
@@ -97,6 +69,7 @@ export function App() {
   const [loadingCommission, setLoadingCommission] = useState(false);
   const [failedCommissionId, setFailedCommissionId] = useState('');
   const selected = useRef('');
+
   const receiveSnapshot = useCallback((incoming: ProjectSnapshot) => {
     if (incoming.commission.id !== selected.current) return;
     setLoadingCommission(false);
@@ -108,6 +81,7 @@ export function App() {
         : incoming,
     );
   }, []);
+
   const [workspaceId, setWorkspaceId] = useState('');
   const celebration = useCompletionCelebration(snapshot?.commission, workspaceId);
   const [panel, setPanel] = useState<Panel>('goal');
@@ -121,10 +95,13 @@ export function App() {
   const [modal, setModal] = useState<'workspace' | 'commission' | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeIsError, setNoticeIsError] = useState(false);
+
   const showNotice = useCallback((text: string, isError = false) => {
     setNotice(text);
     setNoticeIsError(Boolean(text && isError));
   }, []);
+  const dismissNotice = useCallback(() => showNotice(''), [showNotice]);
+
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [applyPreview, setApplyPreview] = useState<ApplyPreview>();
@@ -132,94 +109,22 @@ export function App() {
   const [taskId, setTaskId] = useState('');
   const [overview, setOverview] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [isResizingInspector, setIsResizingInspector] = useState(false);
   const dailyNewsHeading = useRef<HTMLHeadingElement>(null);
   const dailyNewsTrigger = useRef<HTMLButtonElement | null>(null);
   const dailyNewsNav = useRef<HTMLButtonElement>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [flat, setFlat] = useState(false);
   const [fixed, setFixed] = useState(false);
-  const [islandThemeOverrides, setIslandThemeOverrides] = useState(() => {
-    try {
-      return parseIslandThemeOverrides(localStorage.getItem(islandThemeStorageKey));
-    } catch {
-      return new Map<string, IslandThemeId>();
-    }
-  });
-  const islandTheme = islandThemeOverrides.get(workspaceId);
-  const changeIslandTheme = (themeId?: IslandThemeId) => {
-    const next = new Map(islandThemeOverrides);
-    if (themeId) next.set(workspaceId, themeId);
-    else next.delete(workspaceId);
-    setIslandThemeOverrides(next);
-    try {
-      localStorage.setItem(islandThemeStorageKey, JSON.stringify(Object.fromEntries(next)));
-    } catch {
-      showNotice('主题已应用到当前会话。无法保存到本机。');
-    }
-  };
-  const [sceneQuality, setSceneQuality] = useState<SceneQuality>(() => {
-    try {
-      return localStorage.getItem('astrisle-scene-quality') === 'balanced' ? 'balanced' : 'clear';
-    } catch {
-      return 'clear';
-    }
-  });
-  const changeSceneQuality = (quality: SceneQuality) => {
-    setSceneQuality(quality);
-    try {
-      localStorage.setItem('astrisle-scene-quality', quality);
-    } catch {
-      /* Session preference still applies. */
-    }
-  };
   const [reset, setReset] = useState(0);
-  const [lightMode, setLightMode] = useState<IslandLightMode>(() => {
-    try {
-      const saved = localStorage.getItem(lightStorageKey);
-      return saved === 'day' || saved === 'dusk' || saved === 'night' ? saved : 'auto';
-    } catch {
-      return 'auto';
-    }
-  });
-  const changeLightMode = (mode: IslandLightMode) => {
-    setLightMode(mode);
-    try {
-      localStorage.setItem(lightStorageKey, mode);
-    } catch {
-      showNotice('天色已应用到当前会话。无法保存到本机。');
-    }
-  };
-  const [weatherMode, setWeatherMode] = useState<IslandWeatherMode>(() => {
-    try {
-      const saved = localStorage.getItem(weatherModeStorageKey);
-      return isIslandWeatherMode(saved) ? saved : 'clear';
-    } catch {
-      return 'clear';
-    }
-  });
-  const changeWeatherMode = (mode: IslandWeatherMode) => {
-    setWeatherMode(mode);
-    try {
-      localStorage.setItem(weatherModeStorageKey, mode);
-    } catch {
-      showNotice('天气已应用到当前会话。无法保存到本机。');
-    }
-  };
-  const [weatherMuted, setWeatherMuted] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(weatherMutedStorageKey) === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const changeWeatherMuted = (muted: boolean) => {
-    setWeatherMuted(muted);
-    try {
-      localStorage.setItem(weatherMutedStorageKey, String(muted));
-    } catch {
-      showNotice('雨声设置已应用到当前会话。无法保存到本机。');
-    }
-  };
+
+  const prefs = useStudioPreferences(workspaceId, showNotice);
+  const atmosphere = useStudioAtmosphere(prefs.lightMode);
+  const activePalette = useMemo(
+    () => islandAppearance(workspaceId || 'preview', prefs.islandTheme),
+    [prefs.islandTheme, workspaceId],
+  );
+
   const [viewpoint, setViewpoint] = useState<CharacterFocus | StudioDistrict>();
   const characterFocus = isDistrict(viewpoint) ? undefined : viewpoint;
   const district = isDistrict(viewpoint) ? viewpoint : undefined;
@@ -227,6 +132,7 @@ export function App() {
     setViewpoint('observatory');
     setFixed(false);
   }, []);
+
   const [reduced, setReduced] = useState(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false,
   );
@@ -237,6 +143,7 @@ export function App() {
     preference.addEventListener('change', changed);
     return () => preference.removeEventListener('change', changed);
   }, []);
+
   const refresh = useCallback(async () => {
     if (!host) return;
     const request = ++refreshOrder.current.issued;
@@ -249,6 +156,7 @@ export function App() {
     setBootstrap(next);
     setWorkspaceId((current) => current || next.workspaces[0]?.id || '');
   }, [host]);
+
   const loadStudio = useCallback(() => {
     setLoadError('');
     refresh().catch((error) =>
@@ -256,6 +164,7 @@ export function App() {
     );
   }, [refresh]);
   useEffect(loadStudio, [loadStudio]);
+
   useEffect(() => {
     selected.current = commissionId;
     setSnapshot(undefined);
@@ -282,6 +191,7 @@ export function App() {
       setLoadingCommission(false);
     }
   }, [commissionId, host, receiveSnapshot, showNotice]);
+
   useEffect(
     () =>
       host?.onSnapshot((s) => {
@@ -299,11 +209,14 @@ export function App() {
       }),
     [host, refresh, receiveSnapshot],
   );
+
   useEffect(() => {
     if (!inspectorOpen || !dialogueSource || dialogueSource.target.commissionId !== commissionId)
       return;
     if (panel === 'tasks' && dialogueSource.panel === 'tasks' && taskId === dialogueSource.id) {
-      document.getElementById('focused-task-detail')?.focus();
+      const detail = document.getElementById('focused-task-detail');
+      detail?.scrollIntoView?.({ block: 'nearest' });
+      detail?.focus();
     }
     if (panel === 'evidence' && dialogueSource.panel === 'evidence') {
       const evidence = document.getElementById(`evidence-${dialogueSource.id}`);
@@ -313,17 +226,87 @@ export function App() {
       }
     }
   }, [commissionId, dialogueSource, inspectorOpen, panel, taskId]);
+
   useEffect(
     () => () => {
       dialoguePreviewRequest.current++;
     },
     [commissionId, inspectorOpen],
   );
+
   useEffect(() => {
     if (inspectorOpen && panel === 'dailyNews') {
       dailyNewsHeading.current?.focus({ preventScroll: true });
     }
   }, [inspectorOpen, panel]);
+
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+    if (panel === 'dailyNews') {
+      const trigger = dailyNewsTrigger.current;
+      (trigger?.isConnected ? trigger : dailyNewsNav.current)?.focus({ preventScroll: true });
+    }
+  }, [panel]);
+
+  // Global Esc dismissal that respects native <dialog open> modals
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const action = resolveEscAction({
+        hasOpenDialog: Boolean(document.querySelector('dialog[open]')),
+        navOpen,
+        inspectorOpen,
+      });
+      if (action === 'close-nav') {
+        event.preventDefault();
+        setNavOpen(false);
+      } else if (action === 'close-inspector') {
+        event.preventDefault();
+        closeInspector();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeInspector, inspectorOpen, navOpen]);
+
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
+
+  const startInspectorResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      resizeCleanupRef.current?.();
+      const handle = event.currentTarget;
+      const pointerId = event.pointerId;
+      handle.setPointerCapture?.(pointerId);
+      setIsResizingInspector(true);
+      const finish = () => {
+        setIsResizingInspector(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        window.removeEventListener('blur', finish);
+        if (handle.hasPointerCapture?.(pointerId)) {
+          handle.releasePointerCapture?.(pointerId);
+        }
+        resizeCleanupRef.current = null;
+      };
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.buttons === 0) {
+          finish();
+          return;
+        }
+        prefs.setInspectorWidth(window.innerWidth - moveEvent.clientX - 16);
+      };
+      resizeCleanupRef.current = finish;
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+      window.addEventListener('blur', finish);
+    },
+    [prefs],
+  );
+
   const run = useCallback(
     async (action: () => Promise<CommandResult | unknown>, success?: string) => {
       setBusy(true);
@@ -356,6 +339,7 @@ export function App() {
     },
     [host, receiveSnapshot, refresh, showNotice],
   );
+
   const workspace = bootstrap?.workspaces.find((w) => w.id === workspaceId);
   const dailyNewsHost = supportsDailyNews(host) ? host : undefined;
   const dailyNewsAvailable = !!workspace && !!dailyNewsHost;
@@ -365,11 +349,11 @@ export function App() {
   );
   const dockAction = deriveDockAction(snapshot);
   const showDockJump =
-    dockAction &&
+    Boolean(dockAction) &&
     !(
       inspectorOpen &&
-      (panel === dockAction.targetPanel ||
-        (panel === 'requests' && dockAction.targetPanel === 'artifacts'))
+      (panel === dockAction!.targetPanel ||
+        (panel === 'requests' && dockAction!.targetPanel === 'artifacts'))
     );
   const provider = bootstrap?.provider;
   const characters = bootstrap?.characters ?? FALLBACK_CHARACTERS;
@@ -399,8 +383,8 @@ export function App() {
     panel === 'dialogue' && activeDialogue
       ? `与${characterName(activeDialogue.partnerId)}对话`
       : panelTitles[panel];
+
   const partnerCreated = (profile: CharacterProfile) => {
-    // A bootstrap read started before this write can still be in flight.
     refreshOrder.current.applied = ++refreshOrder.current.issued;
     setBootstrap((previous) => {
       if (!previous || previous.characters?.some((entry) => entry.id === profile.id))
@@ -415,10 +399,12 @@ export function App() {
     showNotice(`${profile.displayName} 已加入工作室`);
     void refresh().catch(() => {});
   };
+
   const artifactFamilies = useMemo(
     () => (snapshot ? artifactVersionFamilies(snapshot) : []),
     [snapshot],
   );
+
   const openArtifactPreview = useCallback(
     async (id: string, expectedVersionId?: string) => {
       if (!host || !snapshot) return;
@@ -449,12 +435,14 @@ export function App() {
     },
     [host, showNotice, snapshot],
   );
+
   const handlePreviewArtifact = useCallback(
     (id: string) => {
       void openArtifactPreview(id);
     },
     [openArtifactPreview],
   );
+
   const requestArtifactRework: HostAPI['requestArtifactRework'] = useCallback(
     async (input) => {
       setBusy(true);
@@ -472,6 +460,7 @@ export function App() {
     },
     [host, receiveSnapshot, refresh],
   );
+
   const openPanel = useCallback((next: Panel) => {
     if (next === 'dailyNews') {
       dailyNewsTrigger.current =
@@ -483,6 +472,7 @@ export function App() {
     setInspectorOpen(true);
     setNavOpen(false);
   }, []);
+
   const openTask = useCallback(
     (id: string) => {
       setTaskId(id);
@@ -496,13 +486,7 @@ export function App() {
     setAccepted((ids) => (checked ? [...ids, id] : ids.filter((item) => item !== id)));
   }, []);
   const clearAccepted = useCallback(() => setAccepted([]), []);
-  const closeInspector = () => {
-    setInspectorOpen(false);
-    if (panel === 'dailyNews') {
-      const trigger = dailyNewsTrigger.current;
-      (trigger?.isConnected ? trigger : dailyNewsNav.current)?.focus({ preventScroll: true });
-    }
-  };
+
   const openDialogue = useCallback(
     (partnerId: string) => {
       if (!commissionPartners.some((agent) => agent.id === partnerId)) {
@@ -514,6 +498,7 @@ export function App() {
     },
     [commissionId, commissionPartners, openPanel],
   );
+
   const openDialogueReference = ({ kind, id }: PartnerDialogueReference) => {
     if (!activeDialogue || !snapshot || selected.current !== activeDialogue.commissionId) return;
     if (kind === 'commission' && id === snapshot.commission.id) {
@@ -541,277 +526,126 @@ export function App() {
     }
     showNotice('这份引用资料在当前委托中暂不可用。');
   };
+
   const switchWorkspace = useCallback((id: string) => {
     setWorkspaceId(id);
     setCommissionId('');
     setInspectorOpen(false);
     setNavOpen(false);
   }, []);
-  const showOverview = () => {
+
+  const selectWorkspaceAndEnter = useCallback(
+    (id: string) => {
+      switchWorkspace(id);
+      setOverview(false);
+    },
+    [switchWorkspace],
+  );
+
+  const showOverview = useCallback(() => {
     setOverview(true);
     setInspectorOpen(false);
     setNavOpen(false);
-  };
+  }, []);
+
+  const toggleNav = useCallback(() => {
+    setNavOpen((previous) => {
+      const next = !previous;
+      if (next && window.innerWidth < 1000) setInspectorOpen(false);
+      return next;
+    });
+  }, []);
+
+  const studioStyle = {
+    '--inspector-width': `${prefs.inspectorWidth}px`,
+  } as CSSProperties;
+
   return (
     <div
-      className={`studio ${flat ? 'studio-flat' : ''} ${inspectorOpen ? 'inspector-open' : ''} ${navOpen ? 'navigator-open' : ''}`}
+      className={`studio ${inspectorOpen ? 'inspector-open' : ''} ${prefs.inspectorWidth > 480 ? 'inspector-wide' : ''} ${navOpen ? 'navigator-open' : ''}`}
+      data-atmosphere={atmosphere}
+      data-island-accent={activePalette.id}
+      style={studioStyle}
     >
-      <header className="topbar">
-        <a
-          className="brand"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            showOverview();
-          }}
-          aria-label="Astrisle 星岛工作室"
-        >
-          <img className="brand-orbit" src={astrisleMark} alt="" width={30} height={30} />
-          <span>
-            Astrisle<small>星岛工作室</small>
-          </span>
-        </a>
-        <div className="island-switcher">
-          <MapIcon size={16} />
-          <select
-            aria-label="切换岛屿"
-            value={workspaceId}
-            disabled={!bootstrap?.workspaces.length}
-            onChange={(e) => {
-              switchWorkspace(e.target.value);
-              setOverview(false);
-            }}
-          >
-            <option value="">我的星岛</option>
-            {bootstrap?.workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <button onClick={showOverview} aria-pressed={overview}>
-            群岛总览
-          </button>
-        </div>
-        <div className="top-actions">
-          <button
-            className="create-island"
-            disabled={!host || busy}
-            onClick={() => setModal('workspace')}
-          >
-            <Plus size={15} />
-            新建岛屿
-          </button>
-          <span className={`connection ${host ? 'connected' : ''}`}>
-            <i />
-            {host ? '桌面已连接' : '浏览器预览（内置角色）'}
-          </span>
-          <button
-            className="icon-button"
-            title="工作室设置"
-            aria-label="工作室设置"
-            onClick={() => openPanel('settings')}
-          >
-            <Settings2 size={18} />
-          </button>
-          <button
-            className="panel-toggle"
-            aria-label={inspectorOpen ? '收起工作面板' : '打开工作面板'}
-            aria-expanded={inspectorOpen}
-            onClick={(event) => {
-              if (!inspectorOpen && panel === 'dailyNews') {
-                dailyNewsTrigger.current = event.currentTarget;
-              }
-              setInspectorOpen((v) => !v);
-            }}
-          >
-            <PanelRightOpen size={17} />
-            <span>工作面板</span>
-          </button>
-        </div>
-      </header>
-      <aside className="navigator">
-        <div className="rail-tools">
-          <button aria-label="查看群岛" title="查看群岛" onClick={showOverview}>
-            <MapIcon size={19} />
-          </button>
-          <button
-            aria-label="展开项目与委托"
-            title="项目与委托"
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen((v) => !v)}
-          >
-            <ListTodo size={19} />
-          </button>
-        </div>
-        <div className="project-switch">
-          <FolderOpen size={17} />
-          <select
-            aria-label="选择工作空间"
-            value={workspaceId}
-            onChange={(e) => switchWorkspace(e.target.value)}
-            disabled={!bootstrap?.workspaces.length}
-          >
-            <option value="">选择工作空间</option>
-            {bootstrap?.workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          className="new-project"
-          disabled={!host || busy}
-          onClick={() => setModal('workspace')}
-        >
-          <Plus size={16} />
-          新建 / 导入岛屿
-        </button>
-        <div className="nav-label">
-          我的委托
-          <button
-            className="icon-button"
-            disabled={!host || !workspace}
-            aria-label="新建委托"
-            onClick={() => setModal('commission')}
-          >
-            <Plus size={15} />
-          </button>
-        </div>
-        <div className="commission-list">
-          {bootstrap?.commissions
-            .filter((c) => c.workspaceId === workspaceId)
-            .map((c) => (
-              <button
-                key={c.id}
-                className={`commission-item ${commissionId === c.id ? 'selected' : ''}`}
-                onClick={() => {
-                  setCommissionId(c.id);
-                  openPanel('goal');
-                }}
-              >
-                <span className={`commission-dot dot-${c.status}`} />
-                <span>
-                  {c.title}
-                  <small>{statusText[c.status] || c.status}</small>
-                </span>
-              </button>
-            ))}
-          {!bootstrap?.commissions.some((c) => c.workspaceId === workspaceId) && (
-            <p className="nav-empty">暂无委托</p>
-          )}
-        </div>
-        <div className="nav-spacer" />
-        <nav aria-label="工作室导航">
-          {(
-            [
-              ['goal', Compass],
-              ['tasks', Layers],
-              ['requests', Inbox],
-              ['dailyNews', Newspaper],
-              ['artifacts', Archive],
-              ['evidence', FileCheck2],
-            ] as const
-          )
-            .filter(([key]) => key !== 'dailyNews' || dailyNewsAvailable)
-            .map(([key, Icon]) => (
-              <button
-                key={key}
-                ref={key === 'dailyNews' ? dailyNewsNav : undefined}
-                title={panelTitles[key]}
-                aria-label={panelTitles[key]}
-                className={panel === key && inspectorOpen ? 'active' : ''}
-                onClick={() => openPanel(key)}
-              >
-                <Icon size={17} />
-                {panelTitles[key]}
-                {key === 'requests' && openRequests.length > 0 && (
-                  <span className="count">{openRequests.length}</span>
-                )}
-              </button>
-            ))}
-        </nav>
-      </aside>
+      <TopHud
+        workspaces={bootstrap?.workspaces}
+        workspaceId={workspaceId}
+        overview={overview}
+        connected={Boolean(host)}
+        busy={busy}
+        inspectorOpen={inspectorOpen}
+        onShowOverview={showOverview}
+        onSelectWorkspace={selectWorkspaceAndEnter}
+        onCreateWorkspace={() => setModal('workspace')}
+        onOpenSettings={() => openPanel('settings')}
+        onToggleInspector={(trigger) => {
+          if (!inspectorOpen && panel === 'dailyNews') {
+            dailyNewsTrigger.current = trigger;
+          }
+          setInspectorOpen((previous) => {
+            const next = !previous;
+            if (next && window.innerWidth < 1000) setNavOpen(false);
+            return next;
+          });
+        }}
+      />
+      <NavRail
+        bootstrap={bootstrap}
+        workspaceId={workspaceId}
+        workspace={workspace}
+        commissionId={commissionId}
+        connected={Boolean(host)}
+        busy={busy}
+        navOpen={navOpen}
+        inspectorOpen={inspectorOpen}
+        panel={panel}
+        openRequestCount={openRequests.length}
+        dailyNewsAvailable={dailyNewsAvailable}
+        dailyNewsNavRef={dailyNewsNav}
+        onShowOverview={showOverview}
+        onToggleNav={toggleNav}
+        onCloseNav={() => setNavOpen(false)}
+        onSelectWorkspace={selectWorkspaceAndEnter}
+        onNewWorkspace={() => setModal('workspace')}
+        onNewCommission={() => setModal('commission')}
+        onSelectCommission={(id) => {
+          setCommissionId(id);
+          openPanel('goal');
+        }}
+        onOpenPanel={openPanel}
+      />
       <main
-        className={`stage ${!flat && !characterFocus ? 'stage-cosmic' : ''}`}
+        className={`stage ${!flat && !characterFocus ? 'stage-cosmic' : ''} ${!flat && characterFocus ? 'stage-closeup' : ''}`}
         data-testid="island-stage"
       >
-        <div className="stage-title">
-          <div>
-            <h1>
-              {overview
-                ? '你的群岛'
-                : characterFocus && !flat
-                  ? `${characterName(characterFocus)}的角色特写`
-                  : district && !flat
-                    ? districtNames[district]
-                    : snapshot?.commission.title || workspace?.name || '星岛工作室'}
-            </h1>
-            {!overview && !flat && district === 'observatory' && (
-              <div className="observatory-bar">
-                <select
-                  className="observatory-time"
-                  aria-label="观星台天色"
-                  value={lightMode}
-                  onChange={(event) => changeLightMode(event.target.value as IslandLightMode)}
-                >
-                  <LightOptions />
-                </select>
-                <select
-                  className="observatory-weather"
-                  aria-label="观星台天气"
-                  value={weatherMode}
-                  onChange={(event) => changeWeatherMode(event.target.value as IslandWeatherMode)}
-                >
-                  <WeatherOptions />
-                </select>
-                <button
-                  type="button"
-                  className="observatory-mute"
-                  aria-pressed={weatherMuted}
-                  aria-label={weatherMuted ? '开启环境雨声' : '静音环境雨声'}
-                  title={weatherMuted ? '开启环境雨声' : '静音环境雨声'}
-                  onClick={() => changeWeatherMuted(!weatherMuted)}
-                >
-                  {weatherMuted ? (
-                    <VolumeX size={14} aria-hidden="true" />
-                  ) : (
-                    <Volume2 size={14} aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            )}
-            {!overview && characterFocus && !flat && (
-              <p>
-                {characters.find((profile) => profile.id === characterFocus)?.model?.filename ||
-                  '内置鲸鱼角色'}
-              </p>
-            )}
-          </div>
-          {snapshot && !overview && !characterFocus && (
-            <div className="stage-actions">
-              {snapshot.commission.status === 'accepted' && (
-                <button className="celebration-action" onClick={celebration.celebrate}>
-                  <PartyPopper size={16} />
-                  庆祝一下
-                </button>
-              )}
-              <Status value={snapshot.commission.status} />
-            </div>
-          )}
-        </div>
-        {celebration.burst !== null && (
-          <div className="completion-note" role="status">
-            委托已完成
-          </div>
+        {!flat && (
+          <StageTitle
+            overview={overview}
+            flat={flat}
+            characterFocus={characterFocus}
+            district={district}
+            snapshot={snapshot}
+            workspace={workspace}
+            characters={characters}
+            characterName={characterName}
+            lightMode={prefs.lightMode}
+            weatherMode={prefs.weatherMode}
+            weatherMuted={prefs.weatherMuted}
+            celebrationBurst={celebration.burst}
+            onLightMode={prefs.changeLightMode}
+            onWeatherMode={prefs.changeWeatherMode}
+            onWeatherMuted={prefs.changeWeatherMuted}
+            onCelebrate={celebration.celebrate}
+          />
         )}
         {host && !bootstrap && !flat ? (
           <div className="scene-loading" role="status">
             {loadError ? (
               <>
                 <span>工作室加载失败：{loadError}</span>
-                <button onClick={loadStudio}>重新加载</button>
+                <button type="button" onClick={loadStudio}>
+                  重新加载
+                </button>
               </>
             ) : (
               '正在读取工作室和角色配置…'
@@ -820,10 +654,10 @@ export function App() {
         ) : overview && !flat ? (
           <Suspense fallback={<div className="stage-loading">正在加载星岛场景…</div>}>
             <Archipelago
-              quality={sceneQuality}
-              lightMode={lightMode}
+              quality={prefs.sceneQuality}
+              lightMode={prefs.lightMode}
               workspaces={bootstrap?.workspaces || []}
-              themeOverrides={islandThemeOverrides}
+              themeOverrides={prefs.islandThemeOverrides}
               selectedId={workspaceId}
               onSelect={switchWorkspace}
               reduced={reduced}
@@ -832,9 +666,9 @@ export function App() {
         ) : !flat ? (
           <Suspense fallback={<div className="stage-loading">正在加载星岛场景…</div>}>
             <StudioScene
-              quality={sceneQuality}
+              quality={prefs.sceneQuality}
               workspaceId={workspaceId || 'preview'}
-              themeId={islandTheme}
+              themeId={prefs.islandTheme}
               snapshot={snapshot}
               onPanel={openPanel}
               dailyNewsAvailable={dailyNewsAvailable}
@@ -844,186 +678,88 @@ export function App() {
               fixed={fixed}
               focus={characterFocus}
               district={district}
-              lightMode={lightMode}
-              weatherMode={weatherMode}
-              weatherMuted={weatherMuted}
+              lightMode={prefs.lightMode}
+              weatherMode={prefs.weatherMode}
+              weatherMuted={prefs.weatherMuted}
               onVisitObservatory={visitObservatory}
               characters={characters}
               celebration={celebration.burst}
             />
           </Suspense>
         ) : (
-          <div className="flat-world">
-            <Compass size={58} strokeWidth={0.8} />
-            <h2>{overview ? '群岛列表' : '工作概览'}</h2>
-            {overview && (
-              <div className="island-access-list">
-                {bootstrap?.workspaces.map((w) => (
-                  <button
-                    key={w.id}
-                    aria-pressed={w.id === workspaceId}
-                    onClick={() => switchWorkspace(w.id)}
-                  >
-                    {w.name}
-                    <small className="island-theme-label">
-                      {islandAppearance(w.id, islandThemeOverrides.get(w.id)).name}
-                    </small>
-                  </button>
-                ))}
-              </div>
-            )}
-            <p>{snapshot?.commission.goal || '尚未选择委托。'}</p>
-            <div className="flat-links">
-              <button onClick={() => openPanel('tasks')}>
-                <Layers />
-                任务 {snapshot?.tasks.length || 0}
-              </button>
-              <button onClick={() => openPanel('requests')}>
-                <Inbox />
-                待回复 {openRequests.length}
-              </button>
-              <button onClick={() => openPanel('artifacts')}>
-                <Archive />
-                成果 {artifactFamilies.length}
-              </button>
-              {dailyNewsAvailable && (
-                <button onClick={() => openPanel('dailyNews')}>
-                  <Newspaper />
-                  日报邮箱
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {(overview || !flat) && (
-          <div
-            className={`scene-caption${!overview && !flat && !characterFocus ? ' camera-hint' : ''}`}
-          >
-            <span className="caption-line" />
-            <span>
-              {overview
-                ? `${bootstrap?.workspaces.length || 0} 座持久岛屿 · 每座对应一个项目`
-                : characterFocus && !flat
-                  ? `${characterName(characterFocus)} · 拖动旋转，滚轮缩放`
-                  : fixed
-                    ? '镜头已固定'
-                    : '拖动环绕 · 右键平移 · 滚轮缩放 / 单指环绕 · 双指平移缩放'}
-            </span>
-          </div>
-        )}
-        <div className="view-controls">
-          <button
-            aria-label="回到全景"
-            title="回到全景"
-            onClick={() => {
-              setViewpoint(undefined);
+          <FlatWorkbench
+            overview={overview}
+            workspaces={bootstrap?.workspaces || []}
+            commissions={bootstrap?.commissions || []}
+            workspaceId={workspaceId}
+            workspace={workspace}
+            islandThemeOverrides={prefs.islandThemeOverrides}
+            snapshot={snapshot}
+            commissionPartners={commissionPartners}
+            openRequestsCount={openRequests.length}
+            artifactFamilyCount={artifactFamilies.length}
+            dailyNewsAvailable={dailyNewsAvailable}
+            connected={Boolean(host)}
+            busy={busy}
+            characterName={characterName}
+            onSelectWorkspace={switchWorkspace}
+            onEnterIsland={() => {
+              setOverview(false);
               setReset((r) => r + 1);
             }}
-          >
-            <Maximize2 size={16} />
-          </button>
-          <span />
-          {!flat && !overview && (
-            <select
-              aria-label="场景视角与角色特写"
-              value={viewpoint ?? ''}
-              onChange={(event) => {
-                setViewpoint((event.target.value || undefined) as typeof viewpoint);
-                setFixed(false);
-              }}
-            >
-              <option value="">工作室全景</option>
-              {Object.entries(districtNames).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-              {characters.map((profile) => (
-                <option key={profile.id} value={profile.id}>
-                  {profile.displayName}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            className={fixed ? 'selected' : ''}
-            title="固定镜头"
-            aria-label="固定镜头"
-            aria-pressed={fixed}
-            onClick={() => setFixed((v) => !v)}
-          >
-            <ZoomIn size={16} />
-          </button>
-          <button className={flat ? 'selected' : ''} onClick={() => setFlat((v) => !v)}>
-            {flat ? '3D 场景' : '2D 模式'}
-          </button>
-        </div>
-        {overview ? (
-          <div className="archipelago-dock">
-            <div>
-              <strong>{workspace?.name || '暂无岛屿'}</strong>
-              {workspace && (
-                <p>
-                  {bootstrap?.commissions.filter((entry) => entry.workspaceId === workspace.id)
-                    .length ?? 0}{' '}
-                  份委托
-                </p>
-              )}
-            </div>
-            <button disabled={!host || busy} onClick={() => setModal('workspace')}>
-              <Plus size={15} />
-              新建岛屿
-            </button>
-            {workspace && (
-              <button
-                className="primary"
-                onClick={() => {
-                  setOverview(false);
-                  setReset((r) => r + 1);
-                }}
-              >
-                进入岛屿
-                <ArrowRight size={15} />
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className={`commission-dock${snapshot ? '' : ' empty-dock'}`}>
-            {snapshot && (
-              <div>
-                <strong>
-                  已完成 {snapshot.tasks.filter((t) => t.status === 'passed').length} /{' '}
-                  {snapshot.tasks.length} 项任务
-                </strong>
-                {dockAction && <p title={dockAction.summary}>{dockAction.summary}</p>}
-              </div>
-            )}
-            {snapshot && showDockJump && (
-              <button
-                type="button"
-                className="dock-jump"
-                onClick={() => openPanel(dockAction.targetPanel)}
-              >
-                {dockAction.actionLabel}
-              </button>
-            )}
-            <button
-              className="primary"
-              disabled={!host || busy}
-              onClick={() => setModal(workspace ? 'commission' : 'workspace')}
-            >
-              <Plus size={16} />
-              新委托
-            </button>
-          </div>
+            onOpenPanel={openPanel}
+            onOpenTask={openTask}
+            onOpenDialogue={openDialogue}
+            onCreateCommission={() => setModal(workspace ? 'commission' : 'workspace')}
+          />
         )}
+        <StageControls
+          overview={overview}
+          flat={flat}
+          fixed={fixed}
+          characterFocus={characterFocus}
+          viewpoint={viewpoint}
+          bootstrap={bootstrap}
+          workspace={workspace}
+          snapshot={snapshot}
+          characters={characters}
+          characterName={characterName}
+          dockAction={dockAction}
+          showDockJump={showDockJump}
+          connected={Boolean(host)}
+          busy={busy}
+          onResetView={() => {
+            setViewpoint(undefined);
+            setReset((r) => r + 1);
+          }}
+          onChangeViewpoint={(next) => {
+            setViewpoint(next);
+            setFixed(false);
+          }}
+          onToggleFixed={() => setFixed((v) => !v)}
+          onToggleFlat={() => setFlat((v) => !v)}
+          onCreateWorkspace={() => setModal('workspace')}
+          onEnterIsland={() => {
+            setOverview(false);
+            setReset((r) => r + 1);
+          }}
+          onOpenDockPanel={openPanel}
+          onCreateCommission={() => setModal(workspace ? 'commission' : 'workspace')}
+        />
       </main>
       <aside
-        className={`inspector ${panel === 'dialogue' ? 'inspector-dialogue' : ''}`}
+        className={`inspector ${panel === 'dialogue' ? 'inspector-dialogue' : ''} ${isResizingInspector ? 'is-resizing' : ''}`}
         aria-hidden={!inspectorOpen}
         inert={!inspectorOpen}
         aria-label={panelTitle}
       >
+        <div
+          className="inspector-resize-handle"
+          aria-hidden="true"
+          title="拖动调整面板宽度，双击恢复默认"
+          onPointerDown={startInspectorResize}
+          onDoubleClick={prefs.resetInspectorWidth}
+        />
         <header className="inspector-header">
           <div>
             <h2 ref={dailyNewsHeading} tabIndex={panel === 'dailyNews' ? -1 : undefined}>
@@ -1034,7 +770,21 @@ export function App() {
             {snapshot && panel !== 'dailyNews' && (
               <span className="revision">修订 {snapshot.commission.revision}</span>
             )}
-            <button className="icon-button" aria-label="收起工作面板" onClick={closeInspector}>
+            <button
+              type="button"
+              className="icon-button inspector-wide-toggle"
+              aria-label={prefs.isInspectorWide ? '恢复标准面板宽度' : '展开宽屏面板'}
+              title={prefs.isInspectorWide ? '恢复标准面板宽度' : '展开宽屏面板'}
+              onClick={prefs.toggleInspectorWide}
+            >
+              {prefs.isInspectorWide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="收起工作面板"
+              onClick={closeInspector}
+            >
               <X size={18} />
             </button>
           </div>
@@ -1069,17 +819,17 @@ export function App() {
                 busy={busy || (!!host && !bootstrap)}
                 reduced={reduced}
                 onReduced={setReduced}
-                quality={sceneQuality}
-                onQuality={changeSceneQuality}
-                lightMode={lightMode}
-                onLightMode={changeLightMode}
-                weatherMode={weatherMode}
-                onWeatherMode={changeWeatherMode}
-                weatherMuted={weatherMuted}
-                onWeatherMuted={changeWeatherMuted}
+                quality={prefs.sceneQuality}
+                onQuality={prefs.changeSceneQuality}
+                lightMode={prefs.lightMode}
+                onLightMode={prefs.changeLightMode}
+                weatherMode={prefs.weatherMode}
+                onWeatherMode={prefs.changeWeatherMode}
+                weatherMuted={prefs.weatherMuted}
+                onWeatherMuted={prefs.changeWeatherMuted}
                 workspace={workspace}
-                islandTheme={islandTheme}
-                onIslandTheme={changeIslandTheme}
+                islandTheme={prefs.islandTheme}
+                onIslandTheme={prefs.changeIslandTheme}
                 run={run}
                 host={host}
                 characters={characters}
@@ -1100,6 +850,7 @@ export function App() {
                   </Empty>
                   {host && (
                     <button
+                      type="button"
                       className="primary wide"
                       onClick={() => setModal(workspace ? 'commission' : 'workspace')}
                     >
@@ -1186,20 +937,7 @@ export function App() {
           </ErrorBoundary>
         </div>
       </aside>
-      <div
-        className={`notice${notice ? '' : ' notice-empty'}`}
-        role={notice && noticeIsError ? 'alert' : 'status'}
-        aria-live="polite"
-      >
-        {notice && (
-          <>
-            <span>{notice}</span>
-            <button className="icon-button" aria-label="关闭提示" onClick={() => showNotice('')}>
-              <X size={16} />
-            </button>
-          </>
-        )}
-      </div>
+      <NoticeToast notice={notice} isError={noticeIsError} onDismiss={dismissNotice} />
       {modal === 'workspace' && (
         <WorkspaceModal
           busy={busy}
@@ -1259,6 +997,7 @@ export function App() {
           />
           <div className="button-row">
             <button
+              type="button"
               disabled={busy}
               onClick={() => run(() => host!.openArtifact(preview.artifact.id))}
             >
@@ -1281,8 +1020,11 @@ export function App() {
         >
           <WritebackPreview preview={applyPreview} />
           <div className="button-row">
-            <button onClick={() => setApplyPreview(undefined)}>返回</button>
+            <button type="button" onClick={() => setApplyPreview(undefined)}>
+              返回
+            </button>
             <button
+              type="button"
               className="primary"
               disabled={
                 busy ||

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createCharacterModelCache, disposeCharacterClone } from './model-cache';
+import {
+  BUILTIN_DEFAULT_MODEL_ID,
+  createCharacterModelCache,
+  disposeCharacterClone,
+  loadCharacterModelBytes,
+} from './model-cache';
 import { humanoidGlb } from '../../../../tests/fixtures/island-life';
 import { characterDocument, makeGlb } from '../../../../tests/fixtures/character-model';
 import {
@@ -99,6 +104,39 @@ describe('shared custom character resources', () => {
     third.release();
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(disposed).toBe(1);
+  });
+
+  it('loads the bundled default maid via HTTP fetch in dev/browser and via desktop IPC on file://', async () => {
+    const httpBytes = new Uint8Array([1, 2, 3]);
+    const ipcBytes = new Uint8Array([4, 5, 6]);
+    const calls: string[] = [];
+
+    const fromHttp = await loadCharacterModelBytes(BUILTIN_DEFAULT_MODEL_ID, {
+      protocol: 'http:',
+      fetchBytes: async (url) => {
+        calls.push(`fetch:${url}`);
+        return httpBytes;
+      },
+      hostLoad: async (id) => {
+        calls.push(`ipc:${id}`);
+        return ipcBytes;
+      },
+    });
+    expect(fromHttp).toEqual(httpBytes);
+
+    const fromFile = await loadCharacterModelBytes(BUILTIN_DEFAULT_MODEL_ID, {
+      protocol: 'file:',
+      fetchBytes: async (url) => {
+        calls.push(`fetch:${url}`);
+        return httpBytes;
+      },
+      hostLoad: async (id) => {
+        calls.push(`ipc:${id}`);
+        return ipcBytes;
+      },
+    });
+    expect(fromFile).toEqual(ipcBytes);
+    expect(calls).toEqual(['fetch:./models/default-maid.glb', `ipc:${BUILTIN_DEFAULT_MODEL_ID}`]);
   });
 
   it('keeps a pending load shared through a StrictMode-style release and reacquire', async () => {

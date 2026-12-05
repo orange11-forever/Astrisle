@@ -130,10 +130,10 @@ async function submitAndAccept(page: Page, goal: string, author: string, reviewe
   await page.getByRole('button', { name: '伙伴与任务', exact: true }).click();
   const tasks = page.getByRole('complementary', { name: '伙伴与任务' });
   await expect(tasks.getByRole('button', { name: /撰写交接说明/ })).toContainText(
-    `${author} · implement`,
+    `${author} · 实现`,
   );
   await expect(tasks.getByRole('button', { name: /核对交接说明/ })).toContainText(
-    `${reviewer} · review`,
+    `${reviewer} · 复核`,
   );
   const commissionId = await page.evaluate(async (title) => {
     const { commissions } = await window.astrisle!.bootstrap();

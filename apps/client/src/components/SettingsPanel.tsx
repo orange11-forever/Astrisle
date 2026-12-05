@@ -7,7 +7,7 @@ import type { IslandThemeId } from '../islands';
 import { PartnerCreator } from '../PartnerCreator';
 import { PartnerSkills } from '../PartnerSkills';
 import { SceneQualitySelect, type SceneQuality } from '../render-quality';
-import { IslandThemeSelect, LightOptions, WeatherOptions } from './StudioPrimitives';
+import { IslandThemeSelect, LightOptions, SelectPill, WeatherOptions } from './StudioPrimitives';
 
 const protocolPresets: Record<
   ProviderInput['kind'],
@@ -107,40 +107,46 @@ export function SettingsPanel({
       <h4 id="scene-preferences" tabIndex={-1} className="settings-heading">
         岛屿与场景
       </h4>
-      {workspace && (
-        <IslandThemeSelect workspace={workspace} themeId={islandTheme} onChange={onIslandTheme} />
-      )}
-      <SceneQualitySelect value={quality} onChange={onQuality} />
-      <label htmlFor="island-daylight">岛上天色</label>
-      <select
-        id="island-daylight"
-        value={lightMode}
-        onChange={(e) => onLightMode(e.target.value as IslandLightMode)}
-      >
-        <LightOptions />
-      </select>
-      <label htmlFor="island-weather">岛上天气</label>
-      <select
-        id="island-weather"
-        aria-label="岛上天气"
-        value={weatherMode}
-        onChange={(e) => onWeatherMode(e.target.value as IslandWeatherMode)}
-      >
-        <WeatherOptions />
-      </select>
-      <label className="check-label">
-        <input
-          type="checkbox"
-          aria-label="静音环境雨声"
-          checked={weatherMuted}
-          onChange={(e) => onWeatherMuted(e.target.checked)}
-        />
-        静音环境雨声
-      </label>
-      <label className="check-label">
-        <input type="checkbox" checked={reduced} onChange={(e) => onReduced(e.target.checked)} />
-        减少角色动作
-      </label>
+      <div className="settings-card">
+        {workspace && (
+          <IslandThemeSelect workspace={workspace} themeId={islandTheme} onChange={onIslandTheme} />
+        )}
+        <SceneQualitySelect value={quality} onChange={onQuality} />
+        <label htmlFor="island-daylight">岛上天色</label>
+        <SelectPill>
+          <select
+            id="island-daylight"
+            value={lightMode}
+            onChange={(e) => onLightMode(e.target.value as IslandLightMode)}
+          >
+            <LightOptions />
+          </select>
+        </SelectPill>
+        <label htmlFor="island-weather">岛上天气</label>
+        <SelectPill>
+          <select
+            id="island-weather"
+            aria-label="岛上天气"
+            value={weatherMode}
+            onChange={(e) => onWeatherMode(e.target.value as IslandWeatherMode)}
+          >
+            <WeatherOptions />
+          </select>
+        </SelectPill>
+        <label className="check-label">
+          <input
+            type="checkbox"
+            aria-label="静音环境雨声"
+            checked={weatherMuted}
+            onChange={(e) => onWeatherMuted(e.target.checked)}
+          />
+          静音环境雨声
+        </label>
+        <label className="check-label">
+          <input type="checkbox" checked={reduced} onChange={(e) => onReduced(e.target.checked)} />
+          减少角色动作
+        </label>
+      </div>
       <h4 id="character-preferences" tabIndex={-1} className="settings-heading">
         角色外观与名称
       </h4>
@@ -174,86 +180,90 @@ export function SettingsPanel({
       <h4 id="model-preferences" tabIndex={-1} className="settings-heading">
         模型连接
       </h4>
-      <p className="field-hint">
-        {provider?.configured ? `当前模型　${provider.model}` : '尚未配置模型服务'}
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const apiKey = keyRef.current?.value;
-          run(async () => {
-            try {
-              return await host!.saveProvider({
-                kind,
-                baseUrl,
-                model,
-                ...(apiKey ? { apiKey } : {}),
-              });
-            } finally {
-              if (keyRef.current) keyRef.current.value = '';
-            }
-          }, '模型设置已保存');
-        }}
-      >
-        <label htmlFor="provider-kind">API 协议</label>
-        <select
-          id="provider-kind"
-          disabled={!!host && !provider}
-          value={kind}
-          onChange={(e) => {
-            const next = e.target.value as ProviderInput['kind'];
-            setKind(next);
-            setBaseUrl(protocolPresets[next].baseUrl);
-            setModel(protocolPresets[next].model);
+      <div className="settings-card">
+        <p className="field-hint">
+          {provider?.configured ? `当前模型　${provider.model}` : '尚未配置模型服务'}
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const apiKey = keyRef.current?.value;
+            run(async () => {
+              try {
+                return await host!.saveProvider({
+                  kind,
+                  baseUrl,
+                  model,
+                  ...(apiKey ? { apiKey } : {}),
+                });
+              } finally {
+                if (keyRef.current) keyRef.current.value = '';
+              }
+            }, '模型设置已保存');
           }}
         >
-          {Object.entries(protocolPresets).map(([value, p]) => (
-            <option value={value} key={value}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="provider-url">API 基础地址</label>
-        <input
-          id="provider-url"
-          disabled={!!host && !provider}
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          required
-          type="url"
-        />
-        <p className="field-hint">兼容协议可填写 DeepSeek、通义、硅基流动或本地服务地址。</p>
-        <label htmlFor="provider-model">模型名称</label>
-        <input
-          id="provider-model"
-          disabled={!!host && !provider}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          required
-        />
-        <label htmlFor="provider-key">API 密钥 {provider?.hasApiKey ? '· 已保存' : ''}</label>
-        <input
-          id="provider-key"
-          disabled={!!host && !provider}
-          ref={keyRef}
-          type="password"
-          autoComplete="new-password"
-          placeholder={provider?.hasApiKey ? '留空保留已有密钥' : '输入你的 API 密钥'}
-        />
-        <p className="field-hint">密钥保存在本机，不写入委托记录。</p>
-        <div className="button-row">
-          <button className="primary" disabled={!host || busy} type="submit">
-            保存设置
-          </button>
-          <button
-            type="button"
-            disabled={!host || busy || !provider?.configured}
-            onClick={() => run(() => host!.testProvider())}
-          >
-            测试连接
-          </button>
-        </div>
-      </form>
+          <label htmlFor="provider-kind">API 协议</label>
+          <SelectPill>
+            <select
+              id="provider-kind"
+              disabled={!!host && !provider}
+              value={kind}
+              onChange={(e) => {
+                const next = e.target.value as ProviderInput['kind'];
+                setKind(next);
+                setBaseUrl(protocolPresets[next].baseUrl);
+                setModel(protocolPresets[next].model);
+              }}
+            >
+              {Object.entries(protocolPresets).map(([value, p]) => (
+                <option value={value} key={value}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </SelectPill>
+          <label htmlFor="provider-url">API 基础地址</label>
+          <input
+            id="provider-url"
+            disabled={!!host && !provider}
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            required
+            type="url"
+          />
+          <p className="field-hint">兼容协议可填写 DeepSeek、通义、硅基流动或本地服务地址。</p>
+          <label htmlFor="provider-model">模型名称</label>
+          <input
+            id="provider-model"
+            disabled={!!host && !provider}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            required
+          />
+          <label htmlFor="provider-key">API 密钥 {provider?.hasApiKey ? '· 已保存' : ''}</label>
+          <input
+            id="provider-key"
+            disabled={!!host && !provider}
+            ref={keyRef}
+            type="password"
+            autoComplete="new-password"
+            placeholder={provider?.hasApiKey ? '留空保留已有密钥' : '输入你的 API 密钥'}
+          />
+          <p className="field-hint">密钥保存在本机，不写入委托记录。</p>
+          <div className="button-row">
+            <button className="primary" disabled={!host || busy} type="submit">
+              保存设置
+            </button>
+            <button
+              type="button"
+              disabled={!host || busy || !provider?.configured}
+              onClick={() => run(() => host!.testProvider())}
+            >
+              测试连接
+            </button>
+          </div>
+        </form>
+      </div>
     </>
   );
 }
@@ -280,6 +290,20 @@ export function CharacterSettings({
   const validName = isValidCharacterName(name);
   return (
     <section className="character-settings" aria-label={`${profile.displayName} 的角色设置`}>
+      <div className="character-card-head">
+        <div className="character-card-title">
+          <span
+            className={`partner-small ${profile.id === 'mori' || profile.id === 'luma' ? profile.id : 'custom-partner'}`}
+            aria-hidden="true"
+          >
+            {[...profile.displayName][0]}
+          </span>
+          <strong>{profile.displayName}</strong>
+        </div>
+        <span className={`status ${profile.model ? 'status-current' : ''}`}>
+          {profile.model ? '自定义模型' : '默认外观'}
+        </span>
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -363,27 +387,29 @@ export function CharacterSettings({
           <label htmlFor={`character-orientation-${profile.id}`}>
             {profile.displayName} 的模型朝向
           </label>
-          <select
-            id={`character-orientation-${profile.id}`}
-            value={profile.rotationY ?? 0}
-            disabled={busy || !host?.updateCharacter}
-            onChange={(event) =>
-              run(
-                () =>
-                  host!.updateCharacter!(profile.id, {
-                    rotationY: Number(event.target.value) as NonNullable<
-                      CharacterProfile['rotationY']
-                    >,
-                  }),
-                '角色朝向已保存',
-              )
-            }
-          >
-            <option value={0}>原始朝向</option>
-            <option value={90}>右转90°</option>
-            <option value={180}>转180°</option>
-            <option value={270}>左转90°</option>
-          </select>
+          <SelectPill>
+            <select
+              id={`character-orientation-${profile.id}`}
+              value={profile.rotationY ?? 0}
+              disabled={busy || !host?.updateCharacter}
+              onChange={(event) =>
+                run(
+                  () =>
+                    host!.updateCharacter!(profile.id, {
+                      rotationY: Number(event.target.value) as NonNullable<
+                        CharacterProfile['rotationY']
+                      >,
+                    }),
+                  '角色朝向已保存',
+                )
+              }
+            >
+              <option value={0}>原始朝向</option>
+              <option value={90}>右转90°</option>
+              <option value={180}>转180°</option>
+              <option value={270}>左转90°</option>
+            </select>
+          </SelectPill>
           <button
             type="button"
             className="text-button"
@@ -400,7 +426,7 @@ export function CharacterSettings({
           </button>
         </>
       ) : (
-        <p className="field-hint">使用默认角色模型。</p>
+        <p className="field-hint">使用默认角色模型（蓝发女仆3d模型.glb）。</p>
       )}
       {profile.id !== 'user' && host?.updateCharacter && (
         <PartnerSkills
