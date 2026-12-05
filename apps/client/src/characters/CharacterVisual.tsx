@@ -5,7 +5,12 @@ import { Html } from '../scene-primitives';
 import * as THREE from 'three';
 import type { CharacterProfile } from '@astrisle/contracts';
 import { createBlueWhaleGirl } from './blue-whale-girl';
-import { characterModelCache, disposeCharacterClone } from './model-cache';
+import {
+  BUILTIN_DEFAULT_MODEL_ID,
+  BUILTIN_DEFAULT_ROTATION_Y,
+  characterModelCache,
+  disposeCharacterClone,
+} from './model-cache';
 import { configureModelTextureSampling, useSceneQuality } from '../render-quality';
 import { poseProceduralGait, sampleGaitHand } from './procedural-gait';
 import { poseDefaultCharacter, teaSip, type CharacterMotion } from './character-pose';
@@ -64,11 +69,17 @@ function useRenderedIdentity(id: CharacterProfile['id'], identity: string, root?
   }, [id, identity, root, gl, invalidate]);
 }
 
-function DefaultCharacter({ profile, motionRef, reduced, accent }: Props) {
+function ProceduralFallbackCharacter({
+  profile,
+  motionRef,
+  reduced,
+  accent,
+  reportIdentity,
+}: Props & { reportIdentity: boolean }) {
   const color =
     accent || (profile.id === 'mori' ? '#497a75' : profile.id === 'luma' ? '#818ba9' : '#ceb8a1');
   const model = useMemo(() => createBlueWhaleGirl({ accent: color }), [color]);
-  useRenderedIdentity(profile.id, 'builtin', model.root);
+  useRenderedIdentity(profile.id, 'builtin', reportIdentity ? model.root : undefined);
   const cup = useMemo(createTeaCup, [model]);
   const handPoint = useMemo(() => new THREE.Vector3(), []);
   const hand = useMemo(() => model.joints.rightArm.getObjectByName('Right_hand')!, [model]);
@@ -122,14 +133,51 @@ function DefaultCharacter({ profile, motionRef, reduced, accent }: Props) {
   return <primitive object={model.root} dispose={null} />;
 }
 
-function ImportedCharacter({ profile, motionRef, reduced }: Props) {
-  const assetId = profile.model!.assetId;
+function DefaultCharacter(props: Props) {
+  return (
+    <ModelCharacter
+      {...props}
+      assetId={BUILTIN_DEFAULT_MODEL_ID}
+      identity="builtin"
+      rotationY={props.profile.rotationY ?? BUILTIN_DEFAULT_ROTATION_Y}
+      fallback
+    />
+  );
+}
+
+function ImportedCharacter(props: Props) {
+  return (
+    <ModelCharacter
+      {...props}
+      assetId={props.profile.model!.assetId}
+      identity={props.profile.model!.assetId}
+      rotationY={props.profile.rotationY ?? 0}
+      fallback={false}
+    />
+  );
+}
+
+function ModelCharacter({
+  profile,
+  motionRef,
+  reduced,
+  accent,
+  assetId,
+  identity,
+  rotationY,
+  fallback,
+}: Props & {
+  assetId: string;
+  identity: string;
+  rotationY: number;
+  fallback: boolean;
+}) {
   const quality = useSceneQuality();
   const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
   const [loaded, setLoaded] = useState<{ root: THREE.Group; clips: THREE.AnimationClip[] }>();
   const [error, setError] = useState('');
-  useRenderedIdentity(profile.id, assetId, loaded?.root);
+  useRenderedIdentity(profile.id, identity, loaded?.root);
   const mixer = useRef<THREE.AnimationMixer | undefined>(undefined);
   const actions = useRef<
     | { walk: THREE.AnimationAction; work: THREE.AnimationAction; idle: THREE.AnimationAction }
@@ -140,13 +188,14 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
   const handPoint = useMemo(() => new THREE.Vector3(), []);
   useEffect(() => {
     motionRef.current.leisureCapable = false;
+    setError('');
     let alive = true;
     let instance: THREE.Group | undefined;
     const lease = characterModelCache.acquire(assetId);
     lease.ready
       .then((asset) => {
         if (!alive) return;
-        instance = asset.instantiate({ procedural: true, rotationY: profile.rotationY ?? 0 });
+        instance = asset.instantiate({ procedural: true, rotationY });
         if (asset.animations.length) {
           const nextMixer = new THREE.AnimationMixer(instance);
           const pick = (pattern: RegExp) =>
@@ -181,7 +230,7 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
       motionRef.current.leisureCapable = false;
       lease.release();
     };
-  }, [assetId, profile.rotationY]);
+  }, [assetId, rotationY]);
   useEffect(() => {
     const capable =
       !!loaded?.root.userData.proceduralGait && sampleGaitHand(loaded.root, handPoint);
@@ -246,7 +295,18 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
     }
     mixer.current.update(Math.min(delta, 0.05));
   });
-  if (!loaded)
+  if (!loaded) {
+    if (fallback) {
+      return (
+        <ProceduralFallbackCharacter
+          profile={profile}
+          motionRef={motionRef}
+          reduced={reduced}
+          accent={accent}
+          reportIdentity={Boolean(error)}
+        />
+      );
+    }
     return (
       <group>
         <mesh position={[0, 0.9, 0]}>
@@ -265,8 +325,9 @@ function ImportedCharacter({ profile, motionRef, reduced }: Props) {
         </Html>
       </group>
     );
+  }
   return (
-    <group rotation={[0, ((profile.rotationY ?? 0) * Math.PI) / 180, 0]}>
+    <group rotation={[0, (rotationY * Math.PI) / 180, 0]}>
       <primitive object={loaded.root} dispose={null} />
       <mesh position={[0, 0.925, 0]}>
         <boxGeometry args={[1.1, 1.85, 0.8]} />

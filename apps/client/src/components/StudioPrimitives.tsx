@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import type { Workspace } from '@astrisle/contracts';
 import type { StudioDistrict } from '../StudioCamera';
 import type { CharacterFocus, Panel } from '../Scene';
@@ -77,6 +77,25 @@ export function WeatherOptions() {
   );
 }
 
+export function SelectPill({
+  compact = false,
+  className = '',
+  children,
+}: {
+  compact?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={`select-pill${compact ? ' select-pill-compact' : ''}${className ? ` ${className}` : ''}`}
+    >
+      {children}
+      <ChevronDown className="select-pill-chevron" size={compact ? 13 : 15} aria-hidden="true" />
+    </span>
+  );
+}
+
 export function Status({ value }: { value: string }) {
   return <span className={`status status-${value}`}>{statusText[value] || value}</span>;
 }
@@ -149,22 +168,24 @@ export function IslandThemeSelect({
     <section className="island-theme-settings">
       <label htmlFor="island-theme">岛屿主题</label>
       <div className="island-theme-picker">
-        <select
-          id="island-theme"
-          aria-describedby="island-theme-scope"
-          value={themeId ?? ''}
-          onChange={(event) => {
-            const value = event.target.value;
-            onChange(isIslandThemeId(value) ? value : undefined);
-          }}
-        >
-          <option value="">自动（{automatic.name}）</option>
-          {islandThemes.map((theme) => (
-            <option key={theme.id} value={theme.id}>
-              {theme.name}
-            </option>
-          ))}
-        </select>
+        <SelectPill>
+          <select
+            id="island-theme"
+            aria-describedby="island-theme-scope"
+            value={themeId ?? ''}
+            onChange={(event) => {
+              const value = event.target.value;
+              onChange(isIslandThemeId(value) ? value : undefined);
+            }}
+          >
+            <option value="">自动（{automatic.name}）</option>
+            {islandThemes.map((theme) => (
+              <option key={theme.id} value={theme.id}>
+                {theme.name}
+              </option>
+            ))}
+          </select>
+        </SelectPill>
         <div className="island-theme-swatches" aria-hidden="true">
           {[palette.grass, palette.water, palette.flower, palette.flag].map((color) => (
             <span key={color} style={{ backgroundColor: color }} />

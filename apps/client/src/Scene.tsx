@@ -298,25 +298,25 @@ const deskPedestal = [
 const DESK_PEDESTAL_GEOMETRY = new THREE.LatheGeometry(deskPedestal, 40);
 const Desk = memo(function Desk({ x, onClick }: { x: number; onClick: () => void }) {
   return (
-    <group
+    <ToolStation
       position={[x, 0, -1.1]}
-      scale={[0.94, 0.82, 0.94]}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
+      labelPosition={[0, 1.95, 0]}
+      label="伙伴工位 · 伙伴与任务"
+      onActivate={onClick}
     >
-      <Cylinder position={[0, 1.12, 0]} radius={1.12} height={0.14} color={c.wood} />
-      <mesh geometry={DESK_PEDESTAL_GEOMETRY} material={getStandardMaterial('#648480', 0.54)} />
-      <Ring radius={0.66} y={0.12} />
-      <Ring radius={1.109} y={1.1} />
-      <WritingSet />
-      <Books position={[-0.62, 1.2, -0.25]} />
-      <Lamp position={[0.64, 1.21, -0.3]} />
-      <Cylinder position={[0, 0.48, 1.16]} radius={0.39} height={0.12} color="#597b7f" />
-      <Cylinder position={[0, 0.24, 1.16]} radius={0.06} height={0.48} color={c.brass} />
-      <Box position={[0, 0.85, 1.5]} scale={[0.76, 0.65, 0.16]} color="#64868b" />
-    </group>
+      <group scale={[0.94, 0.82, 0.94]}>
+        <Cylinder position={[0, 1.12, 0]} radius={1.12} height={0.14} color={c.wood} />
+        <mesh geometry={DESK_PEDESTAL_GEOMETRY} material={getStandardMaterial('#648480', 0.54)} />
+        <Ring radius={0.66} y={0.12} />
+        <Ring radius={1.109} y={1.1} />
+        <WritingSet />
+        <Books position={[-0.62, 1.2, -0.25]} />
+        <Lamp position={[0.64, 1.21, -0.3]} />
+        <Cylinder position={[0, 0.48, 1.16]} radius={0.39} height={0.12} color="#597b7f" />
+        <Cylinder position={[0, 0.24, 1.16]} radius={0.06} height={0.48} color={c.brass} />
+        <Box position={[0, 0.85, 1.5]} scale={[0.76, 0.65, 0.16]} color="#64868b" />
+      </group>
+    </ToolStation>
   );
 });
 const STAR_TABLE_PETAL_SHAPE = (() => {
@@ -785,9 +785,16 @@ const World = memo(function World({
       <IslandLeisure life={life} />
       {celebration != null && !reduced && <Confetti key={celebration} burst={celebration} />}
       <StudioDeck />
-      <group position={[0, 0, -0.65]} scale={0.82}>
-        <StarTable active={!!snapshot} onClick={openGoal} />
-      </group>
+      <ToolStation
+        position={[0, 0, -0.65]}
+        labelPosition={[0, 2.25, 0]}
+        label="星盘桌 · 目标与计划"
+        onActivate={openGoal}
+      >
+        <group scale={0.82}>
+          <StarTable active={!!snapshot} onClick={openGoal} />
+        </group>
+      </ToolStation>
       <Desk x={-3.6} onClick={openTasks} />
       <Desk x={3.6} onClick={openTasks} />
       <ToolStation
@@ -853,6 +860,8 @@ const World = memo(function World({
         position={[-4.2, 0, 2.7]}
         labelPosition={[-0.4, 0.85, 0.65]}
         label={`回信匣 · ${snapshot?.requests.some((r) => r.status === 'open') ? '需要你' : '输入与审批'}`}
+        attention={Boolean(snapshot?.requests.some((r) => r.status === 'open'))}
+        reduced={reduced}
         onActivate={openRequests}
       >
         <Cylinder radius={0.55} height={0.12} position={[0, 0.12, 0]} color={c.wood} />
@@ -884,6 +893,8 @@ const World = memo(function World({
         position={[4.2, 0, 2.7]}
         labelPosition={[0, 0.95, 0.9]}
         label={`交付港 · ${snapshot?.artifacts.length ? `${snapshot.artifacts.length} 项成果` : '等待成果'}`}
+        attention={snapshot?.commission.status === 'awaiting_acceptance'}
+        reduced={reduced}
         onActivate={openArtifacts}
       >
         <Box position={[0, 0.12, 0]} scale={[2, 0.2, 1.5]} color={c.wood} />

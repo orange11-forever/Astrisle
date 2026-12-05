@@ -8,6 +8,7 @@ import {
   validatePartnerSkillSettings,
 } from '@astrisle/contracts';
 import type { PartnerSkillInstruction, PartnerSkillSettings } from '@astrisle/contracts';
+import { SelectPill } from './components/StudioPrimitives';
 
 const emptySettings: PartnerSkillSettings = {
   instructions: [],
@@ -188,18 +189,20 @@ export function PartnerSkills({
         {autoDiscover && (
           <>
             <label htmlFor={`${id}-discovery-scope`}>GitHub 技能查找范围</label>
-            <select
-              id={`${id}-discovery-scope`}
-              disabled={disabled}
-              value={discoveryScope}
-              onChange={(event) => {
-                setDiscoveryScope(event.target.value === 'selected' ? 'selected' : 'public');
-                setError('');
-              }}
-            >
-              <option value="public">GitHub 热门公共技能仓库</option>
-              <option value="selected">仅查找指定的热门公共仓库</option>
-            </select>
+            <SelectPill>
+              <select
+                id={`${id}-discovery-scope`}
+                disabled={disabled}
+                value={discoveryScope}
+                onChange={(event) => {
+                  setDiscoveryScope(event.target.value === 'selected' ? 'selected' : 'public');
+                  setError('');
+                }}
+              >
+                <option value="public">GitHub 热门公共技能仓库</option>
+                <option value="selected">仅查找指定的热门公共仓库</option>
+              </select>
+            </SelectPill>
             {showRepositories ? (
               <>
                 <label htmlFor={`${id}-repositories`}>允许查找的 GitHub 仓库</label>

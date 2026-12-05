@@ -10,7 +10,7 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { mkdir, copyFile, rm, stat } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, rm, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -264,7 +264,20 @@ async function start() {
   });
   register('createCharacter', (displayName) => characters.create(displayName));
   register('updateCharacter', (id, patch) => characters.update(id, patch));
-  register('loadCharacterModel', (assetId) => characters.loadModel(assetId));
+  register('loadCharacterModel', async (assetId) => {
+    if (assetId === 'builtin-default-maid') {
+      try {
+        return new Uint8Array(
+          await readFile(join(projectRoot, 'dist/client/models/default-maid.glb')),
+        );
+      } catch {
+        return new Uint8Array(
+          await readFile(join(projectRoot, 'apps/client/public/models/default-maid.glb')),
+        );
+      }
+    }
+    return characters.loadModel(assetId);
+  });
   register('completeCharacterImport', (id, token, inspection) =>
     characters.completeImport(id, token, inspection),
   );
