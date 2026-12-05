@@ -148,13 +148,22 @@ function embeddablePythonUrl(version) {
   return `https://www.python.org/ftp/python/${version}/python-${version}-embed-amd64.zip`;
 }
 
+function hasPip(pythonBin) {
+  const probe = spawnSync(pythonBin, ['-m', 'pip', '--version'], {
+    cwd: ROOT_DIR,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  return !probe.error && probe.status === 0;
+}
+
 function findHostPipPython() {
   const venvPython = path.join(
     ROOT_DIR,
     '.venv',
     process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python',
   );
-  if (existsSync(venvPython)) return venvPython;
+  if (existsSync(venvPython) && hasPip(venvPython)) return venvPython;
   return process.platform === 'win32' ? 'python.exe' : 'python3';
 }
 
@@ -197,14 +206,17 @@ function extractZip(zipPath, targetDir) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force',
-      zipPath,
-      targetDir,
+      'Expand-Archive -LiteralPath $env:ASTRISLE_STAGE_ZIP -DestinationPath $env:ASTRISLE_STAGE_DIR -Force',
     ],
     {
       cwd: ROOT_DIR,
       stdio: 'inherit',
       windowsHide: true,
+      env: {
+        ...process.env,
+        ASTRISLE_STAGE_ZIP: zipPath,
+        ASTRISLE_STAGE_DIR: targetDir,
+      },
     },
   );
   if (result.error) throw result.error;
@@ -352,7 +364,7 @@ function verifyStagedRuntime(stageDir) {
   // Verify worker.py pure-Python capabilities handshake succeeds.
   const probe = spawnSync(stagedPython, [WORKER_SCRIPT_PATH], {
     cwd: ROOT_DIR,
-    input: `${JSON.stringify({ op: 'capabilities' })}\n`,
+    input: `${JSON.stringify({ operation: 'capabilities' })}\n`,
     encoding: 'utf8',
     windowsHide: true,
   });
