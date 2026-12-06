@@ -11,6 +11,7 @@ import {
   characterModelCache,
   disposeCharacterClone,
 } from './model-cache';
+import { shouldUseSyntheticDefaultCharacter } from './default-character-mode';
 import { configureModelTextureSampling, useSceneQuality } from '../render-quality';
 import { poseProceduralGait, sampleGaitHand } from './procedural-gait';
 import { poseDefaultCharacter, teaSip, type CharacterMotion } from './character-pose';
@@ -134,6 +135,9 @@ function ProceduralFallbackCharacter({
 }
 
 function DefaultCharacter(props: Props) {
+  if (shouldUseSyntheticDefaultCharacter()) {
+    return <ProceduralFallbackCharacter {...props} reportIdentity />;
+  }
   return (
     <ModelCharacter
       {...props}
@@ -187,7 +191,7 @@ function ModelCharacter({
   const heldCup = useRef<THREE.Group | undefined>(undefined);
   const handPoint = useMemo(() => new THREE.Vector3(), []);
   useEffect(() => {
-    motionRef.current.leisureCapable = false;
+    if (!fallback) motionRef.current.leisureCapable = false;
     setError('');
     let alive = true;
     let instance: THREE.Group | undefined;
@@ -232,6 +236,10 @@ function ModelCharacter({
     };
   }, [assetId, rotationY]);
   useEffect(() => {
+    if (!loaded && fallback) {
+      motionRef.current.leisureCapable = true;
+      return;
+    }
     const capable =
       !!loaded?.root.userData.proceduralGait && sampleGaitHand(loaded.root, handPoint);
     motionRef.current.leisureCapable = capable;
@@ -246,7 +254,7 @@ function ModelCharacter({
       heldCup.current = undefined;
       motionRef.current.leisureCapable = false;
     };
-  }, [loaded, motionRef, handPoint]);
+  }, [loaded, fallback, motionRef, handPoint]);
   useLayoutEffect(() => {
     if (
       loaded &&

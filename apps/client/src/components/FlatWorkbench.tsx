@@ -222,7 +222,7 @@ export function FlatWorkbench({
                           </div>
                           <button
                             type="button"
-                            aria-label={`与${name}对话`}
+                            aria-label={`打开${name}对话`}
                             onClick={() => onOpenDialogue(partner.id)}
                           >
                             <MessageCircle size={14} aria-hidden="true" />

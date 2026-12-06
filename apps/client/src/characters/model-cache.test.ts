@@ -6,6 +6,7 @@ import {
   disposeCharacterClone,
   loadCharacterModelBytes,
 } from './model-cache';
+import { shouldUseSyntheticDefaultCharacter } from './default-character-mode';
 import { humanoidGlb } from '../../../../tests/fixtures/island-life';
 import { characterDocument, makeGlb } from '../../../../tests/fixtures/character-model';
 import {
@@ -137,6 +138,13 @@ describe('shared custom character resources', () => {
     });
     expect(fromFile).toEqual(ipcBytes);
     expect(calls).toEqual(['fetch:./models/default-maid.glb', `ipc:${BUILTIN_DEFAULT_MODEL_ID}`]);
+  });
+
+  it('uses the bundled maid model by default and switches to synthetic only when flagged for tests', () => {
+    expect(shouldUseSyntheticDefaultCharacter()).toBe(false);
+    expect(shouldUseSyntheticDefaultCharacter({ syntheticFlag: undefined })).toBe(false);
+    expect(shouldUseSyntheticDefaultCharacter({ syntheticFlag: '0' })).toBe(false);
+    expect(shouldUseSyntheticDefaultCharacter({ syntheticFlag: '1' })).toBe(true);
   });
 
   it('keeps a pending load shared through a StrictMode-style release and reacquire', async () => {
