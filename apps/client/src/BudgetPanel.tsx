@@ -44,33 +44,61 @@ export function BudgetPanel({
     baseMinutes >= commission.budget.maxMinutes;
   const editable = commission.status === 'paused';
   const tokenUsage = commission.tokenUsage;
+  const ratio = (used: number, max: number) =>
+    max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
+  const barTone = (pct: number) => (pct >= 100 ? ' is-danger' : pct >= 80 ? ' is-warn' : '');
+  const stepsPct = ratio(commission.stepsUsed, commission.budget.maxSteps);
+  const minutesPct = ratio(minutes, commission.budget.maxMinutes);
+  const reworkPct = ratio(reworks, commission.budget.maxRework);
   return (
     <section aria-label="委托预算">
       <h4>工作预算</h4>
-      <dl className="facts">
-        <dt>模型调用</dt>
-        <dd>
-          {commission.stepsUsed} / {commission.budget.maxSteps} 步
-        </dd>
-        <dt>运行时间</dt>
-        <dd>
-          {minutes.toFixed(1)} / {commission.budget.maxMinutes} 分钟
-        </dd>
-        <dt>自动返工</dt>
-        <dd>
-          {reworks} / {commission.budget.maxRework} 轮
-        </dd>
+      <div className="budget-meters">
+        <div className="budget-meter-row">
+          <div className="budget-meter-head">
+            <span>模型调用</span>
+            <strong>
+              {commission.stepsUsed} / {commission.budget.maxSteps} 步
+            </strong>
+          </div>
+          <div className={`progress-track${barTone(stepsPct)}`} aria-hidden="true">
+            <span style={{ width: `${stepsPct}%` }} />
+          </div>
+        </div>
+        <div className="budget-meter-row">
+          <div className="budget-meter-head">
+            <span>运行时间</span>
+            <strong>
+              {minutes.toFixed(1)} / {commission.budget.maxMinutes} 分钟
+            </strong>
+          </div>
+          <div className={`progress-track${barTone(minutesPct)}`} aria-hidden="true">
+            <span style={{ width: `${minutesPct}%` }} />
+          </div>
+        </div>
+        <div className="budget-meter-row">
+          <div className="budget-meter-head">
+            <span>自动返工</span>
+            <strong>
+              {reworks} / {commission.budget.maxRework} 轮
+            </strong>
+          </div>
+          <div className={`progress-track${barTone(reworkPct)}`} aria-hidden="true">
+            <span style={{ width: `${reworkPct}%` }} />
+          </div>
+        </div>
         {tokenUsage && (
-          <>
-            <dt>Token 用量</dt>
-            <dd>
-              输入 {formatTokens(tokenUsage.inputTokens)} · 输出{' '}
-              {formatTokens(tokenUsage.outputTokens)}
-              {tokenUsage.cachedTokens ? ` · 缓存 ${formatTokens(tokenUsage.cachedTokens)}` : ''}
-            </dd>
-          </>
+          <div className="budget-tokens" aria-label="Token 用量">
+            <span className="budget-token-chip">输入 {formatTokens(tokenUsage.inputTokens)}</span>
+            <span className="budget-token-chip">输出 {formatTokens(tokenUsage.outputTokens)}</span>
+            {tokenUsage.cachedTokens ? (
+              <span className="budget-token-chip">
+                缓存 {formatTokens(tokenUsage.cachedTokens)}
+              </span>
+            ) : null}
+          </div>
         )}
-      </dl>
+      </div>
       <p className="field-hint">
         步数包含规划和执行请求。时间显示截至最近更新，暂停期间不计时；额度用尽后停止发起新请求。
       </p>

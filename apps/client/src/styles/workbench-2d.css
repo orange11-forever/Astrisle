@@ -1,0 +1,292 @@
+/* Genuine 2D Star-Sea Workbench */
+.flat-world {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: var(--workbench-bg);
+  padding: 84px 28px 112px 84px;
+  transition: padding-right var(--transition-med);
+}
+
+@media (min-width: 1024px) {
+  .studio.inspector-open .flat-world {
+    padding-right: calc(min(var(--inspector-width, 412px), calc(100vw - 32px)) + 28px);
+  }
+}
+
+.flat-workbench-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  display: grid;
+  gap: 18px;
+}
+
+.flat-workbench-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.flat-workbench-header h2 {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ink-strong);
+  margin: 0;
+}
+
+.flat-workbench-header p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Archipelago 2D island cards */
+.island-access-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.island-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  text-align: left;
+  box-shadow: var(--shadow-hud);
+}
+
+.island-card:hover:not(:disabled) {
+  background: var(--surface-card-hover);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.island-card[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--accent-soft),
+    var(--shadow-hud);
+}
+
+.island-card-swatches {
+  display: flex;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  width: 100%;
+}
+
+.island-card-swatches span {
+  flex: 1;
+}
+
+.island-card-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.island-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Commission hero card */
+.flat-hero-card {
+  padding: 20px 22px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-hud);
+  display: grid;
+  gap: 12px;
+}
+
+.flat-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.flat-hero-top h3 {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink-strong);
+  margin: 0;
+}
+
+.flat-hero-goal {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+  max-width: 72ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 4 quick metric cards */
+.flat-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.flat-links button {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 82px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-hud);
+}
+
+.flat-links button:hover:not(:disabled) {
+  background: var(--surface-card-hover);
+  border-color: var(--accent);
+}
+
+.flat-links button.has-alert {
+  border-color: color-mix(in srgb, var(--brass) 52%, transparent);
+  background: var(--warn-bg);
+}
+
+.flat-links svg {
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+}
+
+/* Dual-column live overview */
+.flat-columns {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.3fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.studio.inspector-open .flat-columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.flat-section-card {
+  padding: 16px 18px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 12px;
+}
+
+.flat-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flat-section-head h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--ink-strong);
+}
+
+.flat-partner-list,
+.flat-task-list {
+  display: grid;
+  gap: 8px;
+}
+
+.flat-partner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.flat-partner-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.flat-partner-info > div {
+  min-width: 0;
+}
+
+.flat-partner-info strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-strong);
+}
+
+.flat-partner-info small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flat-task-button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border-color: transparent;
+  text-align: left;
+}
+
+.flat-task-button > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.flat-task-button b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flat-task-button small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}

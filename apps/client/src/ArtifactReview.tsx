@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { FileText, GitCompare, RotateCcw } from 'lucide-react';
+import { SelectPill } from './components/StudioPrimitives';
 import type {
   Artifact,
   ArtifactComparison,
@@ -325,33 +326,37 @@ function VersionCompare({
         <div className="version-compare-fields">
           <div>
             <label htmlFor={`${labelId}-from`}>基准版本</label>
-            <select
-              id={`${labelId}-from`}
-              value={from}
-              disabled={pending}
-              onChange={(event) => {
-                setFrom(event.target.value);
-                setComparison(undefined);
-                setError('');
-              }}
-            >
-              {options}
-            </select>
+            <SelectPill>
+              <select
+                id={`${labelId}-from`}
+                value={from}
+                disabled={pending}
+                onChange={(event) => {
+                  setFrom(event.target.value);
+                  setComparison(undefined);
+                  setError('');
+                }}
+              >
+                {options}
+              </select>
+            </SelectPill>
           </div>
           <div>
             <label htmlFor={`${labelId}-to`}>对比版本</label>
-            <select
-              id={`${labelId}-to`}
-              value={to}
-              disabled={pending}
-              onChange={(event) => {
-                setTo(event.target.value);
-                setComparison(undefined);
-                setError('');
-              }}
-            >
-              {options}
-            </select>
+            <SelectPill>
+              <select
+                id={`${labelId}-to`}
+                value={to}
+                disabled={pending}
+                onChange={(event) => {
+                  setTo(event.target.value);
+                  setComparison(undefined);
+                  setError('');
+                }}
+              >
+                {options}
+              </select>
+            </SelectPill>
           </div>
         </div>
         <button type="submit" disabled={!valid || pending}>

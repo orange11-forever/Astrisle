@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from './scene-primitives';
@@ -13,6 +13,8 @@ export function ToolStation({
   rotation,
   labelPosition,
   label,
+  attention = false,
+  reduced = false,
   onActivate,
   children,
 }: {
@@ -20,12 +22,26 @@ export function ToolStation({
   rotation?: Vector;
   labelPosition: Vector;
   label: ReactNode;
+  attention?: boolean;
+  reduced?: boolean;
   onActivate: () => void;
   children: ReactNode;
 }) {
   const portal = useContext(LabelPortal);
   const [hovered, setHovered] = useState(false);
   const hoverCamera = useRef({ position: new Vector3(), rotation: new Quaternion() });
+
+  useEffect(() => {
+    if (!hovered) return;
+    const previous = document.body.style.cursor;
+    document.body.style.cursor = 'pointer';
+    return () => {
+      if (document.body.style.cursor === 'pointer') {
+        document.body.style.cursor = previous;
+      }
+    };
+  }, [hovered]);
+
   useFrame(({ camera }) => {
     if (
       hovered &&
@@ -62,6 +78,16 @@ export function ToolStation({
       }}
     >
       {children}
+      {attention && !hovered && (
+        <Html
+          portal={portal}
+          position={[labelPosition[0], labelPosition[1] + 0.32, labelPosition[2]]}
+          center
+          zIndexRange={[3, 0]}
+        >
+          <span className="scene-attention-beacon" data-reduced={reduced} aria-hidden="true" />
+        </Html>
+      )}
       <Html portal={portal} position={labelPosition} center zIndexRange={[4, 0]}>
         <button
           type="button"
