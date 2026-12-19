@@ -104,6 +104,7 @@ async function fixture(
             {
               key: 'author',
               title: 'Create real file',
+              ...(mode === 'targeted' && { outputPaths: [sourcePath, 'sibling.txt'] }),
               ...(overrides.reserveOutputs && { outputPaths: [sourcePath] }),
               description: `Write ${sourcePath} and publish it`,
               kind: 'implement',
@@ -671,6 +672,8 @@ it('keeps paused rework and its idempotency receipt through a runtime restart', 
   ).toMatchObject({ ok: true });
   const receipt = await runtime.requestArtifactRework(request);
   expect(receipt).toMatchObject({ ok: true });
+  const retained = (await runtime.snapshot(id)).tasks.find((t) => t.id === target.taskId);
+  expect(retained?.outputPaths).toEqual(['sibling.txt']);
   expect(
     await runtime.requestArtifactRework({
       ...request,
@@ -684,6 +687,15 @@ it('keeps paused rework and its idempotency receipt through a runtime restart', 
   expect(await restarted.requestArtifactRework(request)).toEqual(receipt);
   const queued = await restarted.snapshot(id);
   expect(queued.commission.status).toBe('paused');
+  expect(
+    queued.tasks.find((t) => t.artifactRework?.versionId === target.versionId)?.outputPaths,
+  ).toEqual(['result.txt']);
+  expect(
+    queued.tasks.find((t) => t.artifactRework?.versionId === secondTarget.versionId)?.outputPaths,
+  ).toEqual(['sibling.txt']);
+  expect(queued.tasks.filter((t) => t.kind === 'review').every((t) => !t.outputPaths?.length)).toBe(
+    true,
+  );
   expect(queued.commission.stepsUsed).toBe(initial.commission.stepsUsed);
   expect(queued.tasks.find((t) => t.artifactRework?.requestId === request.requestId)?.status).toBe(
     'queued',
