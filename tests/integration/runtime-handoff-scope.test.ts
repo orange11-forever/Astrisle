@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as helpers from '../../packages/runtime/src/runtime-helpers';
 import { createRuntime, type RuntimeService } from '../../packages/runtime/src/index';
 import { createExecutor } from '../../packages/executor/src/index';
 import { waitForDelivery } from '../fixtures/wait-for-delivery';
@@ -116,12 +117,31 @@ it.each([
   'passed',
   'inflight',
   'inflight_invalid',
+  'inflight_partial',
+  'inflight_tool',
 ] as const)(
   'rebuilds an early consumer when the source review rejects an already consumed input (%s)',
   async (order) => {
     const { promise: consumed, resolve: acknowledgeConsumer } = deferred();
     const { promise: rejected, resolve: releaseConsumer } = deferred();
     const inFlight = order.startsWith('inflight');
+    let delayWriteOf: string | undefined;
+    if (order === 'inflight_tool') {
+      // Let rejection win after the consumer enters tool preparation, before its write is registered.
+      const compute = helpers.computePinnedHashes;
+      const barrier = vi
+        .spyOn(helpers, 'computePinnedHashes')
+        .mockImplementation(async (root, inputs) => {
+          const hashes = await compute(root, inputs);
+          if (delayWriteOf && root.includes(delayWriteOf)) {
+            delayWriteOf = undefined;
+            acknowledgeConsumer();
+            await rejected;
+          }
+          return hashes;
+        });
+      cleanup.push(async () => barrier.mockRestore());
+    }
     const url = await startServer(async (messages, first) => {
       if (!first.task) {
         const draft = {
@@ -187,7 +207,25 @@ it.each([
         : task.title === 'Draft'
           ? 'wrong'
           : 'correct';
-      if (copying && content === 'wrong' && inFlight) {
+      if (copying && order === 'inflight_partial') {
+        if (receipts.length === 1)
+          return [
+            call('workspace_write', { path, content }),
+            call('submit_artifact', { path, name: path, mediaType: 'text/plain' }),
+          ];
+        if (content === 'wrong') {
+          acknowledgeConsumer();
+          await rejected;
+        }
+        return [
+          call('workspace_write', { path: 'second.txt', content }),
+          call('submit_artifact', { path: 'second.txt', name: 'second', mediaType: 'text/plain' }),
+          call('complete_task', { summary: 'Published both files' }),
+        ];
+      }
+      if (copying && content === 'wrong' && order === 'inflight_tool') {
+        delayWriteOf = task.id;
+      } else if (copying && content === 'wrong' && inFlight) {
         acknowledgeConsumer();
         await rejected;
         if (order === 'inflight_invalid') {
@@ -263,9 +301,17 @@ it.each([
       const current = snapshot.artifacts.filter((a) => a.validity === 'current');
       const draft = current.find((a) => a.relativePath === 'draft.txt')!;
       const copy = current.find((a) => a.relativePath === 'copy.txt')!;
-      expect(current).toHaveLength(2);
+      expect(current).toHaveLength(order === 'inflight_partial' ? 3 : 2);
       expect(copy.inputVersions).toEqual([draft.versionId]);
       expect((await runtime.artifact(copy.id)).content).toBe('correct');
+      if (order === 'inflight_tool') {
+        const obsolete = snapshot.tasks.find(
+          (t) => t.title === 'Copy' && t.status === 'rework_required',
+        )!;
+        expect(
+          snapshot.events.filter((e) => e.type === 'tool_started' && e.taskId === obsolete.id),
+        ).toHaveLength(1);
+      }
       expect(
         snapshot.evidence.some(
           (e) =>
@@ -274,7 +320,12 @@ it.each([
             e.artifactVersionIds.includes(copy.versionId),
         ),
       ).toBe(true);
-      if (!inFlight) {
+      if (order === 'inflight_partial') {
+        const second = current.find((a) => a.relativePath === 'second.txt')!;
+        expect((await runtime.artifact(second.id)).content).toBe('correct');
+        expect(second.previousVersionId).toBeUndefined();
+      }
+      if (!inFlight || order === 'inflight_partial') {
         const stale = snapshot.artifacts.find(
           (a) => a.relativePath === 'copy.txt' && a.validity === 'stale',
         )!;

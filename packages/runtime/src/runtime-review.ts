@@ -271,13 +271,17 @@ function scheduleReviewCorrections(
   for (const old of active) {
     if (!affected.has(old.id)) continue;
     const fresh = freshTask(old, now());
+    const outputs = invalid.filter((a) => a.taskId === old.id);
+    // A consumer may have published only part of its output before upstream rejection.
+    // Require those paths again, but keep the remaining planned files publishable.
+    if (
+      old.kind !== 'review' &&
+      (!old.replacesTaskId || old.rejectedVersionIds) &&
+      !outputs.some((a) => a.webSources?.length)
+    ) {
+      fresh.rejectedVersionIds = outputs.map((a) => a.versionId);
+    }
     if (rejected.has(old.id)) {
-      const outputs = invalid.filter((a) => a.taskId === old.id);
-      if (!old.replacesTaskId && !outputs.some((a) => a.webSources?.length)) {
-        // An ordinary correction may also supply files missing from the first draft.
-        delete fresh.replacesTaskId;
-        fresh.rejectedVersionIds = outputs.map((a) => a.versionId);
-      }
       fresh.title = `Rework: ${old.title}`;
       fresh.description = `${old.description}\nReview feedback: ${feedback}\nReworks task ${old.id}`;
       fresh.step = 'Rework requested';

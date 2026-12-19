@@ -26,6 +26,14 @@ export function previousTaskIds(snapshot: ProjectSnapshot, task: Task): Set<stri
 }
 
 export function previousTaskOutputs(snapshot: ProjectSnapshot, task: Task): Artifact[] {
+  if (task.rejectedVersionIds) {
+    const versions = new Set(task.rejectedVersionIds);
+    const outputs = snapshot.artifacts.filter(
+      (a) => versions.has(a.versionId) && a.validity === 'stale',
+    );
+    if (outputs.length !== versions.size) throw new Error('Previous rework versions are missing');
+    return outputs;
+  }
   for (const ancestor of previousTaskIds(snapshot, task)) {
     const outputs = snapshot.artifacts.filter(
       (artifact) => artifact.taskId === ancestor && artifact.validity === 'stale',

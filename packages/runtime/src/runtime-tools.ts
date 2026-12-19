@@ -208,6 +208,21 @@ export async function executeExecutorTool(
           )
         : [];
   const before = await computePinnedHashes(workPath, pinned);
+  // A review can supersede this task during the asynchronous file checks.
+  // Recheck at the last synchronous boundary before registering any tool effect.
+  signal.throwIfAborted();
+  const latest = ctx.store.get(id);
+  const active = latest.tasks.find((candidate) => candidate.id === taskId);
+  if (
+    active?.status !== 'running' ||
+    latest.commission.revision !== s.commission.revision ||
+    task.inputVersions.some(
+      (version) =>
+        !active.inputVersions.includes(version) ||
+        !latest.artifacts.some((a) => a.versionId === version && a.validity === 'current'),
+    )
+  )
+    throw new Error('Task or pinned input changed before tool execution');
   const persistedArgs = redactValue(call.args, ctx.extraSecrets());
   ctx.store.startCall(runId, id, taskId, {
     kind: 'tool',
@@ -410,7 +425,10 @@ export async function executeRuntimeTool(
     const priorPublication = s.artifacts
       .filter((a) => a.taskId === taskId && pathComparisonKey(a.relativePath) === relativePathKey)
       .at(-1);
-    if ((task.artifactRework || replacementPaths.length) && !previousVersion)
+    if (
+      (task.artifactRework || (!task.rejectedVersionIds && replacementPaths.length)) &&
+      !previousVersion
+    )
       throw new Error('Only the previous artifact output paths may be published during rework');
     if (
       task.replacesTaskId &&
@@ -506,13 +524,7 @@ export async function executeRuntimeTool(
         const versions = s.artifacts.filter(
           (x) => x.taskId === taskId && x.relativePath === artifact.relativePath,
         );
-        const rejectedVersion = s.artifacts.find(
-          (a) =>
-            a.validity === 'stale' &&
-            a.relativePath === artifact.relativePath &&
-            task.rejectedVersionIds?.includes(a.versionId),
-        );
-        const parent = versions.at(-1) ?? previousVersion ?? rejectedVersion;
+        const parent = versions.at(-1) ?? previousVersion;
         if (parent?.webSources?.length && !artifact.webSources?.length)
           throw new Error(missingSourceMessage);
         if (parent) artifact.previousVersionId = parent.versionId;
@@ -569,13 +581,7 @@ export async function executeRuntimeTool(
         throw new Error('The replacement task may integrate only the listed artifact paths');
     }
     if (!task.artifactRework && (task.replacesTaskId || task.rejectedVersionIds?.length)) {
-      const previous = task.replacesTaskId
-        ? previousTaskOutputs(s, task)
-        : s.artifacts.filter((a) => task.rejectedVersionIds?.includes(a.versionId));
-      if (
-        task.rejectedVersionIds?.some((version) => !previous.some((a) => a.versionId === version))
-      )
-        throw new Error('Previous rework versions are missing');
+      const previous = previousTaskOutputs(s, task);
       if (
         previous.some((expected) => {
           const output = published.find((a) => a.relativePath === expected.relativePath);
