@@ -134,6 +134,7 @@ export const scenarios: AcceptanceScenario[] = [
           'All three original Office files retain their previous content',
         ],
         checks: [...publishingChecks('-updated', 35), ...publishingChecks('', 30)],
+        preserveFromPrevious: ['brief.md', 'budget.csv', 'brief.docx', 'deck.pptx', 'budget.xlsx'],
       },
     ],
   },

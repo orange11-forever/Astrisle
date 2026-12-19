@@ -123,7 +123,12 @@ async function fixture(mode = 'success') {
           : [
               tool('workspace_write', {
                 path: firstOutputPath(input),
-                content: mode === 'wrong' ? 'wrong bytes' : 'verified result',
+                content:
+                  mode === 'update' && planningCalls === 2
+                    ? 'revised result'
+                    : mode === 'wrong'
+                      ? 'wrong bytes'
+                      : 'verified result',
               }),
               tool('submit_artifact', {
                 path: firstOutputPath(input),
@@ -214,6 +219,48 @@ it('runs the real runtime, checks immutable bytes, accepts and exports a unique 
     'passed',
   );
 });
+it.each([true, false])(
+  'checks unchanged exports before acceptance when preservation is %s',
+  async (preserve) => {
+    const { options } = await fixture('update');
+    const first = options.scenario.stages[0];
+    const report = await runAcceptanceScenario({
+      ...options,
+      timeoutMs: 15000,
+      scenario: {
+        ...options.scenario,
+        stages: [
+          first,
+          {
+            goal: 'Write result.txt containing revised result',
+            criteria: ['result.txt contains revised result'],
+            checks: [{ kind: 'text', path: 'result.txt', equals: 'revised result' }],
+            ...(preserve ? { preserveFromPrevious: ['result.txt'] } : {}),
+          },
+        ],
+      },
+    });
+    expect(report.stages[0].status, report.reason).toBe('passed');
+    const second = report.stages[1];
+    expect(second.checks).toContainEqual(
+      expect.objectContaining({ name: 'text:result.txt', status: 'passed' }),
+    );
+    expect(second.exportHashes!['result.txt']).not.toBe(
+      report.stages[0].exportHashes!['result.txt'],
+    );
+    expect(report.status, report.reason).toBe(preserve ? 'failed' : 'passed');
+    if (preserve) {
+      expect(second.checks).toContainEqual(
+        expect.objectContaining({ name: 'preserved:result.txt', status: 'failed' }),
+      );
+      expect(second.snapshot?.commission.acceptedArtifactIds).toEqual([]);
+    } else {
+      expect(second.snapshot?.commission.status).toBe('accepted');
+    }
+  },
+  35000,
+);
+
 it('fails independent checks even when a model reviewer passes wrong bytes', async () => {
   const { options } = await fixture('wrong');
   const report = await runAcceptanceScenario(options);

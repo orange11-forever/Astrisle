@@ -54,6 +54,7 @@ export const scenarioSchema = z
             goal: z.string().min(1).max(32000),
             criteria: z.array(z.string().min(1).max(2000)).min(1).max(30),
             checks: z.array(checkSchema).min(1).max(50),
+            preserveFromPrevious: z.array(relativePath).min(1).max(50).optional(),
           })
           .strict(),
       )
@@ -61,6 +62,10 @@ export const scenarioSchema = z
       .max(5),
   })
   .strict()
+  .refine((s) => !s.stages[0]?.preserveFromPrevious, {
+    path: ['stages', 0, 'preserveFromPrevious'],
+    message: 'The first stage has no previous export to preserve',
+  })
   .refine((s) => Object.keys(s.seed).length <= 100, 'Too many input files');
 export type AcceptanceScenario = z.infer<typeof scenarioSchema>;
 export type DeliverableCheck = z.infer<typeof checkSchema>;

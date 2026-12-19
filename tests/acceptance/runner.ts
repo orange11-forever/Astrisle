@@ -7,7 +7,7 @@ import { createExecutor } from '../../packages/executor/src/index';
 import { assertPlainPath, guardPath } from '../../packages/executor/src/path-guard';
 import { createRuntime, type RuntimeService } from '../../packages/runtime/src/index';
 import { validateEndpoint } from '../../packages/runtime/src/provider';
-import { checkContext, checkDeliverables, fileHashes, sha256 } from './checks';
+import { checkContext, checkDeliverables, checkPreservedFiles, fileHashes, sha256 } from './checks';
 import { saveReport } from './report';
 import {
   scenarioSchema,
@@ -217,6 +217,15 @@ export async function runAcceptanceScenario(options: AcceptanceOptions): Promise
       if (options.signal?.aborted)
         throw new StopRun('cancelled', 'Cancelled during independent checks');
       stage.exportHashes = await fileHashes(exportRoot);
+      if (specification.preserveFromPrevious) {
+        stage.checks.push(
+          ...checkPreservedFiles(
+            report.stages[index - 1]?.exportHashes ?? {},
+            stage.exportHashes,
+            specification.preserveFromPrevious,
+          ),
+        );
+      }
       stage.checks.push({
         name: 'export-integrity',
         status: isDeepStrictEqual(before, stage.exportHashes) ? 'passed' : 'failed',
