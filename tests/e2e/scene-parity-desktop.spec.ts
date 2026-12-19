@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { CharacterStore } from '../../apps/desktop/src/characters';
-import { placeSceneActors } from '../../apps/client/src/director';
-import { getIslandCharacterHomes, STATION_POINTS } from '../../apps/client/src/island-motion';
+import { STATION_POINTS } from '../../apps/client/src/island-motion';
 import type { Artifact, CharacterProfile, Task } from '../../packages/contracts/src/index';
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import { createWorkspaceStorage } from '../../packages/workspace/src/index';
@@ -151,12 +150,19 @@ async function configureScene(page: Page, mode: Mode, characters: CharacterProfi
       });
     }
     if (mode === 'rain') {
-      // A shelter reservation has already been acquired when the label says "避雨中".
-      // Do not require travel to finish before dispatching real work in a hidden, slow GPU renderer.
+      // Both idle partners must have actual, distinct shelter reservations before work starts.
+      // Dispatch is allowed while the avatars are still walking to those reserved points.
       for (const { reviewer } of notes)
-        await expect(partnerLabel(page, reviewer)).toContainText(/避雨中|屋檐避雨|温室避雨/, {
+        await expect(partnerLabel(page, reviewer)).toHaveAttribute('data-shelter-facility', /.+/, {
           timeout: 60_000,
         });
+      const shelters = await Promise.all(
+        notes.map(({ reviewer }) =>
+          partnerLabel(page, reviewer).getAttribute('data-shelter-facility'),
+        ),
+      );
+      expect(shelters.every(Boolean)).toBe(true);
+      expect(new Set(shelters).size).toBe(notes.length);
     }
     if (mode === 'reduced')
       for (const { reviewer } of notes)
@@ -208,22 +214,44 @@ async function runMode(dataRoot: string, mode: Mode) {
       ({ status, kind }) => status === 'running' && kind === 'implement',
     );
     expect(active).toHaveLength(2);
-    // The authored-plan tasks share the visual table station; both reach the provider before it is released.
+    // Both authors have reached the provider. Read the targets consumed by the real scene frames,
+    // including other partners' active intents, instead of recomputing an independent placement.
     if (mode !== '2D') {
-      const homes = getIslandCharacterHomes(characters.map(({ id }) => id));
-      const placements = placeSceneActors(
-        active.map((task) => ({
-          id: task.agentId as CharacterProfile['id'],
-          home: homes.get(task.agentId as CharacterProfile['id'])!,
-          task,
-        })),
-        [],
-      );
-      expect(
-        [...placements.values()].filter(({ target }) => target === STATION_POINTS.table),
-      ).toHaveLength(1);
-      for (const task of active)
-        await expect(partnerLabel(page, task.agentId)).toContainText('工作中');
+      const table = STATION_POINTS.table.join(',');
+      await expect
+        .poll(
+          async () => {
+            const labels = await page
+              .locator('.scene-label[data-character-id]')
+              .evaluateAll((nodes) =>
+                nodes.map((node) => ({
+                  characterId: node.getAttribute('data-character-id'),
+                  taskId: node.getAttribute('data-task-id'),
+                  home: node.getAttribute('data-home-target'),
+                  target: node.getAttribute('data-scene-target'),
+                })),
+              );
+            const workers = labels.filter((label) =>
+              active.some((task) => task.id === label.taskId && task.agentId === label.characterId),
+            );
+            return {
+              partners: labels.length,
+              workers: workers.length,
+              tableOccupants: labels.filter(({ target }) => target === table).length,
+              authorAtTable: workers.filter(({ target }) => target === table).length,
+              authorAtHome: workers.filter(({ home, target }) => target !== null && target === home)
+                .length,
+            };
+          },
+          { timeout: 30_000 },
+        )
+        .toEqual({
+          partners: characters.filter(({ id }) => id !== 'user').length,
+          workers: 2,
+          tableOccupants: 1,
+          authorAtTable: 1,
+          authorAtHome: 1,
+        });
     }
     provider.releaseAuthors();
     await expect
@@ -231,8 +259,11 @@ async function runMode(dataRoot: string, mode: Mode) {
       .toEqual(['luma', 'mori']);
     if (mode === 'rain') {
       await expect(page.locator('.studio-canvas')).toHaveAttribute('data-weather-phase', 'rain');
-      for (const { reviewer } of notes)
-        await expect(partnerLabel(page, reviewer)).toContainText('工作中');
+      for (const { reviewer } of notes) {
+        const label = partnerLabel(page, reviewer);
+        await expect(label).toContainText('工作中');
+        await expect(label).not.toHaveAttribute('data-shelter-facility', /.+/);
+      }
     }
     provider.releaseReviewers();
     await expect
