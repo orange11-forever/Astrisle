@@ -38,6 +38,16 @@ const publishingChecks = (suffix: string, total: number) => [
     ],
   },
 ];
+const publishingHandoffs = (suffix: string) => {
+  const markdown = `brief${suffix}.md`;
+  const csv = `budget${suffix}.csv`;
+  const pinnedSources = [markdown, csv];
+  return [
+    { path: `brief${suffix}.docx`, source: markdown, pinnedSources },
+    { path: `deck${suffix}.pptx`, source: markdown, pinnedSources },
+    { path: `budget${suffix}.xlsx`, source: csv, pinnedSources },
+  ];
+};
 export const scenarios: AcceptanceScenario[] = [
   {
     id: 'code-new',
@@ -126,6 +136,7 @@ export const scenarios: AcceptanceScenario[] = [
           'XLSX preserves source rows and the total is 30, verified numerically',
         ],
         checks: publishingChecks('', 30),
+        renderHandoffs: publishingHandoffs(''),
       },
       {
         goal: 'Continue the previous project. B changes from 20 to 25 and the total becomes 35. Copy and revise the original Markdown and CSV sources as brief-updated.md and budget-updated.csv, preserving their format including trailing newline. Publish them. A dependent renderer generates brief-updated.docx, deck-updated.pptx and budget-updated.xlsx from the new pinned sources. Publish and independently review the five new files. Preserve the originals.',
@@ -134,6 +145,7 @@ export const scenarios: AcceptanceScenario[] = [
           'All three original Office files retain their previous content',
         ],
         checks: [...publishingChecks('-updated', 35), ...publishingChecks('', 30)],
+        renderHandoffs: publishingHandoffs('-updated'),
         preserveFromPrevious: ['brief.md', 'budget.csv', 'brief.docx', 'deck.pptx', 'budget.xlsx'],
       },
     ],
