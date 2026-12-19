@@ -1,6 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Artifact, ProjectSnapshot, Task } from '../../contracts/src/index';
-import { pathComparisonKey } from './artifact-rework';
+import { pathComparisonKey, previousTaskIds } from './artifact-rework';
+
+/** Exclude an author's predecessors so directed corrections retain their existing scope. */
+export function otherTaskOutputs(snapshot: ProjectSnapshot, task: Task): string[] {
+  const previous = previousTaskIds(snapshot, task);
+  return snapshot.tasks.flatMap((t) =>
+    t.id !== task.id &&
+    !previous.has(t.id) &&
+    t.kind !== 'review' &&
+    t.status !== 'rework_required' &&
+    t.status !== 'cancelled'
+      ? (t.outputPaths ?? [])
+      : [],
+  );
+}
 
 /** An unchanged handoff may refer to a pinned artifact, but never changes its author. */
 export function taskOutputs(snapshot: ProjectSnapshot, task: Task): Artifact[] {

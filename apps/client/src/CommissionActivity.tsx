@@ -20,6 +20,7 @@ const eventLabels: Record<string, string> = {
   request_answered: '已收到回复',
   artifact_available: '已发布成果版本',
   artifact_reused: '已沿用上游成果版本',
+  review_gate_restored: '已恢复待执行任务的上游依赖',
   review_submitted: '已提交复核意见',
   rework_created: '已创建返工任务',
   dependent_requeued: '上游已返工，下游任务重新排队',

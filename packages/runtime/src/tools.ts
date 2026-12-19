@@ -173,6 +173,13 @@ export const createPlanTool = (roster: readonly AgentIdentity[]): ToolDefinition
                 type: 'string',
               },
             },
+            outputPaths: {
+              type: 'array',
+              description:
+                'Known relative file paths this task alone will create and publish, using forward slashes. Exclude inputs, upstream files and files generated downstream. Use [] for reviews or unknown filenames.',
+              items: { type: 'string', maxLength: 240 },
+              maxItems: 64,
+            },
             dependencyKinds: {
               type: 'object',
             },

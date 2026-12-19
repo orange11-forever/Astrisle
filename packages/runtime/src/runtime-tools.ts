@@ -23,7 +23,12 @@ import {
 } from './github-skills';
 import { artifactWebSources, canSearchWeb } from './web-research';
 import { directedReworkOutputs, pathComparisonKey, previousTaskOutputs } from './artifact-rework';
-import { existingPublication, selfReviewsOutput, taskOutputs } from './artifact-outputs';
+import {
+  existingPublication,
+  otherTaskOutputs,
+  selfReviewsOutput,
+  taskOutputs,
+} from './artifact-outputs';
 import {
   artifactInspectionTools,
   computePinnedHashes,
@@ -196,6 +201,18 @@ export async function executeExecutorTool(
     );
   const source = call.args.path ?? call.args.source;
   const render = call.name === 'render_source';
+  const destination = render
+    ? call.args.output
+    : ['workspace_write', 'workspace_patch'].includes(call.name)
+      ? call.args.path
+      : undefined;
+  const outputPath =
+    typeof destination === 'string'
+      ? relative(workPath, resolve(workPath, destination)).replaceAll('\\', '/')
+      : undefined;
+  const reserved =
+    outputPath &&
+    otherTaskOutputs(s, task).some((p) => p.toLowerCase() === outputPath.toLowerCase());
   const inputs = s.artifacts.filter((a) => task.inputVersions.includes(a.versionId));
   const pinned =
     task.kind === 'review'
@@ -242,8 +259,14 @@ export async function executeExecutorTool(
   );
   let output;
   try {
-    output =
-      render && pinned.length !== 1
+    output = reserved
+      ? {
+          ok: false,
+          code: 'OUTPUT_PATH_RESERVED',
+          output:
+            'Another task owns this output path. Leave it to that task. Publish just your assigned files, then complete_task.',
+        }
+      : render && pinned.length !== 1
         ? {
             ok: false,
             code: 'RENDER_SOURCE_NOT_PINNED',
@@ -501,7 +524,13 @@ export async function executeRuntimeTool(
       artifact,
       Boolean(previousVersion || task.artifactRework),
     );
-    if (existing === 'conflict')
+    if (
+      existing === 'conflict' ||
+      (!existing &&
+        otherTaskOutputs(latest, currentTask).some(
+          (path) => path.toLowerCase() === artifact.relativePath.toLowerCase(),
+        ))
+    )
       return {
         ok: false,
         code: 'ARTIFACT_PATH_CONFLICT',

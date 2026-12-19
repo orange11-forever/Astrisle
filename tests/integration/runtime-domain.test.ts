@@ -23,6 +23,25 @@ const valid = [
     criterionIds: ['c1'],
   },
 ];
+it('validates optional output reservations independently of the task order', () => {
+  const [author, reviewer] = valid;
+  const second = { ...author, key: 'second', outputPaths: ['reports/Result.md'] };
+  const both = { ...reviewer, dependencies: ['build', 'second'] };
+  const first = { ...author, outputPaths: ['reports/result.md'] };
+  expect(() => validatePlan([second, first, both], criteria)).toThrow(/output path/i);
+  expect(() => validatePlan([first, { ...reviewer, outputPaths: ['memo.md'] }], criteria)).toThrow(
+    /review/i,
+  );
+  for (const path of ['../bad.md', 'C:/bad', '/absolute', 'a/../other', 'a//b', 'bad.'])
+    expect(() => validatePlan([{ ...author, outputPaths: [path] }, reviewer], criteria)).toThrow(
+      /output path/i,
+    );
+  expect(
+    validatePlan([first, { ...second, outputPaths: ['reports/different.md'] }, both], criteria)[0]
+      .outputPaths,
+  ).toEqual(first.outputPaths);
+});
+
 it('validates a dynamic two-agent DAG and rejects self-review, cycles and uncovered criteria', () => {
   expect(validatePlan(valid, criteria)).toHaveLength(2);
   expect(() =>

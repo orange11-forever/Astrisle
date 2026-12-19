@@ -57,6 +57,7 @@ async function fixture(
     seed?: Record<string, string>;
     processArgs?: string[];
     swapConsumerRoles?: boolean;
+    reserveOutputs?: boolean;
   } = {},
 ) {
   const native = mode === 'native' || mode === 'native_single' || mode === 'review_gate';
@@ -103,6 +104,7 @@ async function fixture(
             {
               key: 'author',
               title: 'Create real file',
+              ...(overrides.reserveOutputs && { outputPaths: [sourcePath] }),
               description: `Write ${sourcePath} and publish it`,
               kind: 'implement',
               agentId: assignment ? partnerId(assignment[1]) : 'mori',
@@ -124,6 +126,7 @@ async function fixture(
                   {
                     key: 'consumer',
                     title: 'Build downstream result',
+                    ...(overrides.reserveOutputs && { outputPaths: [derivedPath] }),
                     description: `Read ${sourcePath} and publish ${derivedPath}`,
                     kind: 'implement',
                     agentId:
@@ -250,6 +253,18 @@ async function fixture(
           call('complete_task', { summary: 'Real file published' }),
         ];
         if (mode === 'native_single') calls.splice(-1, 0, ...renderAndPublish());
+        if (overrides.reserveOutputs)
+          calls.splice(
+            -1,
+            0,
+            call('workspace_write', { path: './MEMO.docx', content: 'premature' }),
+            call('render_source', { source: sourcePath, output: derivedPath }),
+            call('submit_artifact', {
+              path: derivedPath,
+              name: 'Wrong task',
+              mediaType: 'application/octet-stream',
+            }),
+          );
         if (mode === 'retry_publication')
           calls.splice(
             -1,
@@ -899,6 +914,42 @@ it('does not publish a pinned draft twice when a renderer only declared the revi
     snapshot.evidence.filter((e) => e.kind === 'review' && e.status === 'passed'),
   ).toHaveLength(2);
 }, 45000);
+
+it('keeps the draft author from taking the downstream renderer’s reserved paths', async () => {
+  const { runtime, id, dataRoot } = await fixture('review_gate', { reserveOutputs: true });
+  const snapshot = await waitForDelivery(runtime, id);
+  const [draft, document] = snapshot.artifacts;
+  expect(snapshot.artifacts).toHaveLength(2);
+  expect(snapshot.tasks.find((t) => t.id === draft.taskId)?.outputPaths).toEqual(['draft.md']);
+  expect(document.taskId).not.toBe(draft.taskId);
+  expect(document.renderedFromVersionId).toBe(draft.versionId);
+  expect(
+    snapshot.evidence
+      .filter((e) => e.taskId === draft.taskId && e.kind === 'tool' && e.status === 'passed')
+      .map((e) => JSON.parse(e.detail).name),
+  ).toEqual(['workspace_write']);
+  await runtime.close();
+  const store = new RuntimeStore(dataRoot);
+  try {
+    const calls = store.recentTaskCalls(id, draft.taskId);
+    expect(
+      calls.some(
+        (c) =>
+          c.request.name === 'render_source' &&
+          (c.result as { code?: string })?.code === 'OUTPUT_PATH_RESERVED',
+      ),
+    ).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.request.name === 'workspace_write' &&
+          (c.result as { code?: string })?.code === 'OUTPUT_PATH_RESERVED',
+      ),
+    ).toBe(true);
+  } finally {
+    store.close();
+  }
+}, 40000);
 
 it('returns the same version when a task retries an identical publication', async () => {
   const { runtime, id } = await fixture('retry_publication');

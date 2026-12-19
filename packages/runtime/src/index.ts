@@ -88,7 +88,7 @@ import {
 import { recoverRuntimeState, requireCallReconciliation } from './runtime-recovery';
 import { RuntimeBudgetClock } from './runtime-budget-clock';
 import { runCommissionPlanner } from './runtime-planner';
-import { dependencyArtifacts, hasAmbiguousOutputs } from './artifact-outputs';
+import { dependencyArtifacts, hasAmbiguousOutputs, otherTaskOutputs } from './artifact-outputs';
 import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
 export interface RuntimeService {
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
@@ -1553,7 +1553,7 @@ class Runtime implements RuntimeService {
     const messages: Message[] = [
       {
         role: 'system',
-        content: `You are ${task.agentId}, carrying out your assigned task in an isolated task workspace. The task description and criterionIds define your scope; the overall project goal is context, not an instruction to perform other partners' tasks. Only create and publish files owned by this task. Use registered tools. All paths are relative to your workspace. Do not claim execution or tests without tool output. Publish all final files with submit_artifact, then call complete_task once the handoff is ready. Before using render_source, publish the source or use the exact published input supplied by your dependency. For a targeted replacement, publish the selected file and the specifically listed regenerated files. Remove temporary changes before completion. A reviewer must inspect every pinned input version with workspace_read or inspect_delivery, then perform applicable checks and submit_review with the real evidence IDs and every input version ID. Pass only expectedReviewVersionIds in submit_review.versionIds. Process output alone does not establish which file version was inspected. Insufficient evidence is unable_to_verify. Never approve your own work. User rejections must be respected. Tools may not access runtime state files. ${skillInstructions} ${webInstructions}`,
+        content: `You are ${task.agentId}, carrying out your assigned task in an isolated task workspace. The task description and criterionIds define your scope; the overall project goal is context, not an instruction to perform other partners' tasks. Only create or publish outputs assigned to your task. Never write, render, or claim paths listed in outputsAssignedToOtherTasks. Use registered tools. All paths are relative to your workspace. Do not claim execution or tests without tool output. Publish your own outputs with submit_artifact, then call complete_task. If assigned just the sources, stop after publishing the sources. The downstream task will render the final files. Never republish pinned inputs. Before using render_source, publish the source or use the exact published input supplied by your dependency. For a targeted replacement, publish the selected file and the specifically listed regenerated files. Remove temporary changes before completion. A reviewer must inspect every pinned input version with workspace_read or inspect_delivery, then perform applicable checks and submit_review with the real evidence IDs and every input version ID. Pass only expectedReviewVersionIds in submit_review.versionIds. Process output alone does not establish which file version was inspected. Insufficient evidence is unable_to_verify. Never approve your own work. User rejections must be respected. Tools may not access runtime state files. ${skillInstructions} ${webInstructions}`,
       },
       {
         role: 'user',
@@ -1568,6 +1568,9 @@ class Runtime implements RuntimeService {
           activeGitHubSkills: appliedSkills.length ? appliedSkills : undefined,
           criteria: initial.commission.criteria,
           task,
+          ...(task.kind !== 'review' && {
+            outputsAssignedToOtherTasks: otherTaskOutputs(initial, task).slice(0, 64),
+          }),
           environment: {
             ...executionEnvironment(
               initial.commission.scope,
