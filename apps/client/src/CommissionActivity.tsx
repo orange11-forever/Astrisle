@@ -21,6 +21,7 @@ const eventLabels: Record<string, string> = {
   artifact_available: '已发布成果版本',
   review_submitted: '已提交复核意见',
   rework_created: '已创建返工任务',
+  dependent_requeued: '上游已返工，下游任务重新排队',
   delivery_ready: '成果等待验收',
   artifacts_accepted: '已接受所选成果',
   requirements_revised: '已修订委托目标',

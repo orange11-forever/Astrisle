@@ -108,6 +108,188 @@ async function createTestRuntime(baseUrl: string) {
   return { dataRoot, openRuntime };
 }
 
+it.each([
+  'joint',
+  'joint_reverse',
+  'joint_budget',
+  'awaiting',
+  'passed',
+  'inflight',
+  'inflight_invalid',
+] as const)(
+  'rebuilds an early consumer when the source review rejects an already consumed input (%s)',
+  async (order) => {
+    const { promise: consumed, resolve: acknowledgeConsumer } = deferred();
+    const { promise: rejected, resolve: releaseConsumer } = deferred();
+    const inFlight = order.startsWith('inflight');
+    const url = await startServer(async (messages, first) => {
+      if (!first.task) {
+        const draft = {
+          key: 'draft',
+          title: 'Draft',
+          description: 'Publish draft.txt',
+          kind: 'implement',
+          agentId: 'mori',
+          dependencies: [],
+          criterionIds: ['c1'],
+        };
+        const consumer = {
+          ...draft,
+          key: 'copy',
+          title: 'Copy',
+          description: 'Read the draft and publish copy.txt',
+          dependencies: ['draft'],
+          dependencyKinds: { draft: 'artifact_available' },
+        };
+        const review = {
+          ...draft,
+          key: 'review',
+          title: 'Check draft',
+          description: 'Review the source value',
+          kind: 'review',
+          agentId: 'luma',
+          dependencies: ['draft'],
+        };
+        const check = { ...review, key: 'check', title: 'Check copy', dependencies: ['copy'] };
+        const joint = order.startsWith('joint');
+        const authors = order === 'joint_reverse' ? [consumer, draft] : [draft, consumer];
+        if (joint) review.dependencies.push('copy');
+        if (order === 'passed') review.dependencies.push('check');
+        if (order === 'awaiting' || inFlight) check.dependencies.push('review');
+        return [call('propose_plan', { tasks: [...authors, review, ...(joint ? [] : [check])] })];
+      }
+      const receipts = toolReceipts(messages);
+      const task = first.task;
+      if (task.kind === 'review') {
+        if (!receipts.length)
+          return first.inputs.map((input: { relativePath: string }) =>
+            call('workspace_read', { path: input.relativePath }),
+          );
+        const invalid =
+          task.title === 'Check draft' && receipts.some((r) => r.output.output === 'wrong');
+        if (invalid && (order === 'awaiting' || inFlight)) await consumed;
+        return [
+          call('submit_review', {
+            verdict: invalid ? 'changes_requested' : 'pass',
+            summary: invalid
+              ? 'Correct the original draft and rebuild the copy'
+              : 'Read the exact inputs',
+            evidenceIds: receipts.map((r) => r.output.evidenceId),
+            versionIds: first.inputs.map((a: { versionId: string }) => a.versionId),
+          }),
+        ];
+      }
+      const copying = task.title.endsWith('Copy');
+      if (copying && !receipts.length) return [call('workspace_read', { path: 'draft.txt' })];
+      const path = copying ? 'copy.txt' : 'draft.txt';
+      const content = copying
+        ? receipts[0].output.output
+        : task.title === 'Draft'
+          ? 'wrong'
+          : 'correct';
+      if (copying && content === 'wrong' && inFlight) {
+        acknowledgeConsumer();
+        await rejected;
+        if (order === 'inflight_invalid') {
+          const malformed = call('workspace_write', {});
+          malformed.function.arguments = '{';
+          return [malformed];
+        }
+      }
+      return [
+        call('workspace_write', { path, content }),
+        call('submit_artifact', { path, name: path, mediaType: 'text/plain' }),
+        call('complete_task', { summary: 'Published file' }),
+      ];
+    });
+    const { openRuntime } = await createTestRuntime(url);
+    const runtime = openRuntime();
+    const ws = await runtime.createWorkspace({ name: 'Review after early delivery' });
+    const stop = runtime.subscribe((s) => {
+      if (s.tasks.some((t) => t.title === 'Copy' && t.status === 'awaiting_review'))
+        acknowledgeConsumer();
+      if (s.events.some((e) => e.type === 'rework_created')) releaseConsumer();
+    });
+    try {
+      const result = await runtime.submit({
+        requestId: randomUUID(),
+        workspaceId: ws.id,
+        goal: 'Copy the corrected draft',
+        criteria: ['Both files contain correct'],
+        planningMode: 'auto',
+        scope: {
+          allowProcess: false,
+          allowNetwork: false,
+          allowedHosts: [],
+          readRoots: [],
+          writeRoots: [],
+        },
+        budget: { maxSteps: 32, maxMinutes: 1, maxRework: order === 'joint_budget' ? 1 : 3 },
+      });
+      const id = result.commissionId!;
+      if (order === 'joint_budget') {
+        await expect
+          .poll(async () => (await runtime.snapshot(id)).commission.status, { timeout: 8000 })
+          .not.toBe('active');
+        const paused = await runtime.snapshot(id);
+        expect(paused.commission.status).toBe('paused');
+        expect(paused.events.filter((e) => e.type === 'rework_created')).toHaveLength(0);
+        expect(paused.artifacts.filter((a) => a.validity === 'current')).toHaveLength(2);
+        await expect
+          .poll(
+            async () =>
+              (
+                await runtime.updateBudget(
+                  id,
+                  { ...paused.commission.budget, maxRework: 2 },
+                  paused.commission.budgetRevision ?? 0,
+                )
+              ).ok,
+          )
+          .toBe(true);
+        expect((await runtime.control(id, 'resume')).ok).toBe(true);
+      }
+      await expect
+        .poll(
+          async () => (await runtime.snapshot(id)).events.some((e) => e.type === 'rework_created'),
+          { timeout: 10000 },
+        )
+        .toBe(true);
+      const queued = await runtime.snapshot(id);
+      const oldIds = queued.tasks.filter((t) => t.status === 'rework_required').map((t) => t.id);
+      const active = queued.tasks.filter((t) => t.status !== 'rework_required');
+      expect(active.flatMap((t) => t.dependencies).filter((d) => oldIds.includes(d))).toEqual([]);
+      const snapshot = await waitForDelivery(runtime, id);
+      const current = snapshot.artifacts.filter((a) => a.validity === 'current');
+      const draft = current.find((a) => a.relativePath === 'draft.txt')!;
+      const copy = current.find((a) => a.relativePath === 'copy.txt')!;
+      expect(current).toHaveLength(2);
+      expect(copy.inputVersions).toEqual([draft.versionId]);
+      expect((await runtime.artifact(copy.id)).content).toBe('correct');
+      expect(
+        snapshot.evidence.some(
+          (e) =>
+            e.kind === 'review' &&
+            e.status === 'passed' &&
+            e.artifactVersionIds.includes(copy.versionId),
+        ),
+      ).toBe(true);
+      if (!inFlight) {
+        const stale = snapshot.artifacts.find(
+          (a) => a.relativePath === 'copy.txt' && a.validity === 'stale',
+        )!;
+        expect(copy.taskId).not.toBe(stale.taskId);
+        expect(copy.previousVersionId).toBe(stale.versionId);
+      }
+    } finally {
+      stop();
+      acknowledgeConsumer();
+      releaseConsumer();
+    }
+  },
+  35000,
+);
+
 it('waits for all multi-file author outputs and complete_task before starting an idle downstream consumer', async () => {
   const firstPublished = deferred();
   const allowSecondPublish = deferred();

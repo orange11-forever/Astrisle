@@ -73,12 +73,41 @@ const call = (name: string, args: unknown) => ({
   function: { name, arguments: JSON.stringify(args) },
 });
 
-function scriptedCalls(body: MockProviderBody, introduceError: boolean) {
+function scriptedCalls(body: MockProviderBody, introduceError: boolean, omitRejectedFile: boolean) {
   const messages = body.messages;
   const context = JSON.parse(messages.find((m: any) => m.role === 'user').content);
   if (!context.task) return [call('propose_plan', { tasks: plan })];
 
   const task = context.task;
+  if (omitRejectedFile && task.title.startsWith('Rework:')) {
+    const completion = messages
+      .filter((m: any) => m.role === 'tool')
+      .find((m: any) =>
+        messages
+          .flatMap((item: any) => item.tool_calls ?? [])
+          .some((c: any) => c.id === m.tool_call_id && c.function.name === 'complete_task'),
+      );
+    if (completion) {
+      const result = JSON.parse(completion.content);
+      expect(result.ok).toBe(false);
+      return [
+        call('ask_input', {
+          kind: 'input',
+          title: 'Could not finish correction',
+          detail: result.output,
+        }),
+      ];
+    }
+    return [
+      call('workspace_write', { path: 'notes.txt', content: 'Correction notes' }),
+      call('submit_artifact', {
+        path: 'notes.txt',
+        name: 'Correction notes',
+        mediaType: 'text/plain',
+      }),
+      call('complete_task', { summary: 'Submitted notes only' }),
+    ];
+  }
   const reads = new Map<string, { output: string; evidenceId: string }>();
   for (const message of messages.filter((m: any) => m.role === 'tool')) {
     const sent = messages
@@ -98,6 +127,18 @@ function scriptedCalls(body: MockProviderBody, introduceError: boolean) {
   if (task.kind === 'review') {
     const [artifact]: Artifact[] = context.inputs;
     const path = artifact.relativePath;
+    if (path === 'notes.txt') {
+      if (!reads.size) return [call('workspace_read', { path })];
+      expect(reads.get(path)!.output).toBe('Correction notes');
+      return [
+        call('submit_review', {
+          verdict: 'pass',
+          summary: 'Read the correction notes',
+          evidenceIds: [reads.get(path)!.evidenceId],
+          versionIds: context.expectedReviewVersionIds,
+        }),
+      ];
+    }
     const sources =
       path === 'income.json'
         ? ['orders.json']
@@ -160,9 +201,13 @@ function scriptedCalls(body: MockProviderBody, introduceError: boolean) {
   ];
 }
 
-it.each([false, true])(
-  'accepts two independent pinned inputs (initial arithmetic error: %s)',
-  async (introduceError) => {
+it.each([
+  { introduceError: false, omitRejectedFile: false },
+  { introduceError: true, omitRejectedFile: false },
+  { introduceError: true, omitRejectedFile: true },
+])(
+  'checks independent pinned inputs (initial arithmetic error: $introduceError, omit rejected file: $omitRejectedFile)',
+  async ({ introduceError, omitRejectedFile }) => {
     const scenario = scenarioSchema.parse(
       JSON.parse(await readFile(join('tests', 'acceptance', 'dual-input.json'), 'utf8')),
     );
@@ -173,7 +218,7 @@ it.each([false, true])(
           message: {
             role: 'assistant',
             content: '',
-            tool_calls: scriptedCalls(body, introduceError),
+            tool_calls: scriptedCalls(body, introduceError, omitRejectedFile),
           },
         },
       ],
@@ -192,10 +237,36 @@ it.each([false, true])(
         },
         timeoutMs: 10000,
       });
-      expect(report.status, report.reason).toBe('passed');
       expect(report.mode).toBe('scripted');
-      expect(report.interventions).toBe(0);
       const stage = report.stages[0];
+      if (omitRejectedFile) {
+        expect(report.status, report.reason).toBe('blocked');
+        const snapshot = stage.snapshot!;
+        expect(snapshot.commission.acceptedArtifactIds).toEqual([]);
+        const rework = snapshot.tasks.find((t) => t.title.startsWith('Rework:'))!;
+        const notes = snapshot.artifacts.find(
+          (a) => a.taskId === rework.id && a.relativePath === 'notes.txt',
+        )!;
+        expect(notes.validity).toBe('current');
+        expect(snapshot.artifacts.find((a) => a.relativePath === 'net.json')?.validity).toBe(
+          'stale',
+        );
+        expect(snapshot.requests.find((r) => r.taskId === rework.id)?.detail).toContain(
+          'Republish every affected deliverable',
+        );
+        expect(
+          snapshot.events.some((e) => e.type === 'task_completed' && e.taskId === rework.id),
+        ).toBe(false);
+        expect(
+          snapshot.evidence.some(
+            (e) => e.kind === 'review' && e.artifactVersionIds.includes(notes.versionId),
+          ),
+        ).toBe(false);
+        expect(stage.exportHashes).toBeUndefined();
+        return;
+      }
+      expect(report.status, report.reason).toBe('passed');
+      expect(report.interventions).toBe(0);
       expect(stage.checks.every((check) => check.status === 'passed')).toBe(true);
       expect(stage.snapshot?.commission.status).toBe('accepted');
       const snapshot = stage.snapshot!;

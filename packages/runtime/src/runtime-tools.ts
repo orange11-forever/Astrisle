@@ -506,17 +506,13 @@ export async function executeRuntimeTool(
         const versions = s.artifacts.filter(
           (x) => x.taskId === taskId && x.relativePath === artifact.relativePath,
         );
-        const parent =
-          versions.at(-1) ??
-          previousVersion ??
-          (task.rejectedVersionIds?.length
-            ? s.artifacts.find(
-                (a) =>
-                  a.validity === 'stale' &&
-                  a.relativePath === artifact.relativePath &&
-                  task.rejectedVersionIds!.includes(a.versionId),
-              )
-            : undefined);
+        const rejectedVersion = s.artifacts.find(
+          (a) =>
+            a.validity === 'stale' &&
+            a.relativePath === artifact.relativePath &&
+            task.rejectedVersionIds?.includes(a.versionId),
+        );
+        const parent = versions.at(-1) ?? previousVersion ?? rejectedVersion;
         if (parent?.webSources?.length && !artifact.webSources?.length)
           throw new Error(missingSourceMessage);
         if (parent) artifact.previousVersionId = parent.versionId;
@@ -572,8 +568,14 @@ export async function executeRuntimeTool(
       if (changes.some((change) => !previous.some((a) => a.relativePath === change.path)))
         throw new Error('The replacement task may integrate only the listed artifact paths');
     }
-    if (task.replacesTaskId && !task.artifactRework) {
-      const previous = previousTaskOutputs(s, task);
+    if (!task.artifactRework && (task.replacesTaskId || task.rejectedVersionIds?.length)) {
+      const previous = task.replacesTaskId
+        ? previousTaskOutputs(s, task)
+        : s.artifacts.filter((a) => task.rejectedVersionIds?.includes(a.versionId));
+      if (
+        task.rejectedVersionIds?.some((version) => !previous.some((a) => a.versionId === version))
+      )
+        throw new Error('Previous rework versions are missing');
       if (
         previous.some((expected) => {
           const output = published.find((a) => a.relativePath === expected.relativePath);

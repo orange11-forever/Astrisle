@@ -194,7 +194,7 @@ export function scheduleArtifactRework(
   return { task: author };
 }
 
-function freshTask(task: Task, now: string): Task {
+export function freshTask(task: Task, now: string): Task {
   const {
     error: _error,
     artifactRework: _rework,

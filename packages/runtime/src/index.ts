@@ -1424,11 +1424,11 @@ class Runtime implements RuntimeService {
             { taskId },
           );
       } catch (e) {
-        if (
-          e instanceof OutcomeUnknownError &&
-          this.store.get(id).tasks.find((t) => t.id === taskId)?.error === 'outcome_unknown'
-        )
-          return;
+        const failed = this.store.get(id).tasks.find((t) => t.id === taskId);
+        if (e instanceof OutcomeUnknownError && failed?.error === 'outcome_unknown') return;
+        // An upstream rejection can supersede a consumer while its model is responding.
+        // Preserve the old call receipt without pausing the replacement or reviving the old task.
+        if (failed?.status === 'rework_required' && !(e instanceof OutcomeUnknownError)) return;
         this.change(
           id,
           signal.aborted ? 'task_stopped' : 'task_failed',
