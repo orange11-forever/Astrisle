@@ -1,0 +1,731 @@
+{
+  "code": "44fdc08258f5391f24e37e32bdb6d1082a6ff328",
+  "runnerSha256": "effb0fa21035ab9b977e536f78dded7e2ea9ba51ebcb55273dedb5e41aa868da",
+  "provider": "https://api.deepseek.com",
+  "model": "deepseek-flash",
+  "mode": "live",
+  "limitsPerCommission": {
+    "maxSteps": 40,
+    "maxMinutes": 5,
+    "maxRework": 2,
+    "timeoutMs": 300000
+  },
+  "totals": {
+    "inputs": 808160,
+    "cached": 662656,
+    "outputs": 85175,
+    "steps": 145,
+    "stages": 6,
+    "reviewedVersions": 29,
+    "duplicatePaths": 5,
+    "rendered": 12,
+    "linked": 9
+  },
+  "checks": {
+    "contentSamplesPassed": 4,
+    "officePhasesUsingBothUpstreamVersions": 3,
+    "officePhasesTotal": 4,
+    "distinctOutputsReopened": 12,
+    "preservedOriginals": 10,
+    "duplicateCurrentPathGroups": 5
+  },
+  "samples": [
+    {
+      "sample": "dual-input-gY1jy4",
+      "reportSha256": "9f0ecc3aedc33b03adc20ea2dc7fb4bbabebf7c9d326f35cc11f0b385cd14b2d",
+      "startedAt": "2026-12-19T12:14:36.248Z",
+      "finishedAt": "2026-12-19T12:15:02.746Z",
+      "cliStatus": "passed",
+      "interventions": 0,
+      "phases": [
+        {
+          "commission": "cfef40f4-08ef-4075-84f2-e8a6594aec42",
+          "status": "accepted",
+          "steps": 28,
+          "tokens": {
+            "inputTokens": 94702,
+            "outputTokens": 5821,
+            "cachedTokens": 73600
+          },
+          "checks": {
+            "content": 3,
+            "integrity": 2,
+            "preserved": 0
+          },
+          "reworks": 0,
+          "duplicateCurrentPaths": [],
+          "versions": [
+            {
+              "path": "income.json",
+              "version": "1fa915d9-99af-4c89-bc86-68e746339c48",
+              "validity": "current",
+              "sha256": "43ea1cec548e6b8387b4160871872a7413d4d74d9035092e8c70338edf2a2170",
+              "author": "mori",
+              "authorTask": "0a862a93-37d7-49fd-828b-03b9f4022c71",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "e9097cab-42c6-4cf3-955c-236eb29dab5a",
+              "read": "2368e7e3-c958-4944-b835-e3906bd626aa"
+            },
+            {
+              "path": "refund.json",
+              "version": "93fce9aa-9367-4dd8-aa9a-7d6bfab31899",
+              "validity": "current",
+              "sha256": "9d343a19e9655206cd1b085d2242b5e4829b41ced30861eca8175f85ca19e384",
+              "author": "luma",
+              "authorTask": "e2889695-f562-4800-8703-c8004c1e7c59",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "3abc43cb-9c47-470b-b340-29ad12262122",
+              "read": "00838dc6-1be5-4451-94d1-9728793693e8"
+            },
+            {
+              "path": "net.json",
+              "version": "3de395f1-b253-498d-ab57-b52f7b7ecca3",
+              "validity": "current",
+              "sha256": "4132a4fa01ff5593b12048e43ae35ca5b8f3ef8fbb982b206e3afb1e9cc009a5",
+              "author": "luma",
+              "authorTask": "81f9b01d-4214-48df-a768-aec16c18fbd6",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "8f799346-7f59-4569-8b02-3cf94d1b3bf7",
+              "read": "5348bf03-1419-4327-b59f-d1c663002324"
+            }
+          ],
+          "inputs": [
+            {
+              "file": "income.json",
+              "version": "1fa915d9-99af-4c89-bc86-68e746339c48",
+              "pinned": true,
+              "readMatch": true,
+              "readId": "c44f6b6f-2455-4f58-a3fb-78f9ee805bdd"
+            },
+            {
+              "file": "refund.json",
+              "version": "93fce9aa-9367-4dd8-aa9a-7d6bfab31899",
+              "pinned": true,
+              "readMatch": true,
+              "readId": "0ab4eaab-d954-412b-9ec8-97dc946171a8"
+            }
+          ],
+          "authorsOverlapped": true,
+          "result": {
+            "income": 120,
+            "refund": 20,
+            "net": 100
+          }
+        }
+      ]
+    },
+    {
+      "sample": "source-publishing-aN5N2P",
+      "reportSha256": "40764f8a24f9f3b08e41446dca71d1c5a2622273921a22936ccec4545da6a120",
+      "startedAt": "2026-12-19T12:14:36.234Z",
+      "finishedAt": "2026-12-19T12:18:10.367Z",
+      "cliStatus": "passed",
+      "interventions": 0,
+      "phases": [
+        {
+          "commission": "9dc9051b-d623-4600-bd3f-35e17f7e454b",
+          "status": "accepted",
+          "steps": 22,
+          "tokens": {
+            "inputTokens": 132180,
+            "outputTokens": 17061,
+            "cachedTokens": 106496
+          },
+          "checks": {
+            "content": 5,
+            "integrity": 2,
+            "preserved": 0
+          },
+          "reworks": 0,
+          "duplicateCurrentPaths": [],
+          "versions": [
+            {
+              "path": "brief.md",
+              "version": "3291b478-c1c6-4028-b0ab-0d70d3ed72e7",
+              "validity": "current",
+              "sha256": "30e7730c8ce2b95e1aad47d571bc2de2c0c5582709a36edf065caa1987d00a77",
+              "author": "mori",
+              "authorTask": "f6925482-7456-483e-971e-a8d9210030b6",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "a2164953-e27d-46a0-9ab3-3799b0c30f8c",
+              "read": "32e97a90-0ece-4a6c-83c4-554ccceaa2db"
+            },
+            {
+              "path": "budget.csv",
+              "version": "b273fe3d-268a-4040-9af5-d82ce75b740c",
+              "validity": "current",
+              "sha256": "b92cf5182c20fb7a407d58aa55b404e33173462686b56d4d1ed8faee021081f8",
+              "author": "mori",
+              "authorTask": "f6925482-7456-483e-971e-a8d9210030b6",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "a2164953-e27d-46a0-9ab3-3799b0c30f8c",
+              "read": "3d68dd98-922c-43e7-946e-05b4371a5cf6"
+            },
+            {
+              "path": "brief.docx",
+              "version": "493a8cbc-dc79-497a-b73d-31be3a8967f7",
+              "validity": "current",
+              "sha256": "ef6a3d4aee6a97b3a8c374d067f248ebd4d8cf27d9175ac76a054ddb88a14806",
+              "author": "luma",
+              "authorTask": "a530258f-1571-4580-9604-50c58156fb47",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "50e09efe-7500-45d6-a507-d64e9c1af635",
+              "read": "8f66d2d5-cb39-4cc8-a2c7-b38c1af7832c",
+              "renderedFrom": "3291b478-c1c6-4028-b0ab-0d70d3ed72e7"
+            },
+            {
+              "path": "deck.pptx",
+              "version": "3a5f363e-6d43-48da-9e22-525d741b1e77",
+              "validity": "current",
+              "sha256": "c8a8c4be29cd49eb55ff1c7b08aadcf54e86af4e0f47cce66fe243b658597af0",
+              "author": "luma",
+              "authorTask": "a530258f-1571-4580-9604-50c58156fb47",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "50e09efe-7500-45d6-a507-d64e9c1af635",
+              "read": "f38bb46e-d3ba-4531-a384-77ce30ee4ca0",
+              "renderedFrom": "3291b478-c1c6-4028-b0ab-0d70d3ed72e7"
+            },
+            {
+              "path": "budget.xlsx",
+              "version": "5d24f2ae-e07f-472a-98f8-e4198b9acb6b",
+              "validity": "current",
+              "sha256": "987cd9a44c36cc6b9779efa028ebb6f8dfa1de3a82dd3de66226644868d557e7",
+              "author": "luma",
+              "authorTask": "a530258f-1571-4580-9604-50c58156fb47",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "50e09efe-7500-45d6-a507-d64e9c1af635",
+              "read": "1613ba21-ada5-4ef0-8419-205e6a8135d9",
+              "renderedFrom": "b273fe3d-268a-4040-9af5-d82ce75b740c"
+            }
+          ],
+          "renderTasks": [
+            {
+              "id": "a530258f-1571-4580-9604-50c58156fb47",
+              "dependencies": [
+                {
+                  "taskId": "f6925482-7456-483e-971e-a8d9210030b6",
+                  "kind": "implement",
+                  "condition": "artifact_available"
+                },
+                {
+                  "taskId": "0e9bde0a-2e08-43db-abe3-221d5f32903b",
+                  "kind": "review",
+                  "condition": "task_passed"
+                }
+              ],
+              "inputs": [
+                "3291b478-c1c6-4028-b0ab-0d70d3ed72e7",
+                "b273fe3d-268a-4040-9af5-d82ce75b740c"
+              ],
+              "renderedFrom": [
+                "3291b478-c1c6-4028-b0ab-0d70d3ed72e7",
+                "3291b478-c1c6-4028-b0ab-0d70d3ed72e7",
+                "b273fe3d-268a-4040-9af5-d82ce75b740c"
+              ]
+            }
+          ],
+          "pinnedUpstream": 3,
+          "renderErrors": []
+        },
+        {
+          "commission": "8e61cf31-882c-47a5-bb5d-71c11c76f278",
+          "status": "accepted",
+          "steps": 28,
+          "tokens": {
+            "inputTokens": 195928,
+            "outputTokens": 20679,
+            "cachedTokens": 163584
+          },
+          "checks": {
+            "content": 10,
+            "integrity": 2,
+            "preserved": 5
+          },
+          "reworks": 0,
+          "duplicateCurrentPaths": [
+            {
+              "file": "brief-updated.md",
+              "count": 2,
+              "shaCount": 1
+            },
+            {
+              "file": "budget-updated.csv",
+              "count": 2,
+              "shaCount": 1
+            }
+          ],
+          "versions": [
+            {
+              "path": "brief-updated.md",
+              "version": "5d634279-2599-4bd3-9e8f-a50c78a6910f",
+              "validity": "current",
+              "sha256": "5576eafa500a53ba0902296a1efba11647bb8a14377b94e3559da593eda0e7b9",
+              "author": "mori",
+              "authorTask": "3c6f223b-3105-47ea-b6fb-b3e4c23b06e4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "0535a1c0-9259-4f92-964c-ead9d4c112f1",
+              "read": "2504e3c9-d923-467c-a6c9-9dca3c0243ae"
+            },
+            {
+              "path": "budget-updated.csv",
+              "version": "d179a7c5-3dac-4c07-861b-ef844124221b",
+              "validity": "current",
+              "sha256": "41a9474cc1ab7c15d761437ca0ee0edd502de2ddbe7d18f2919e1fca081ad384",
+              "author": "mori",
+              "authorTask": "3c6f223b-3105-47ea-b6fb-b3e4c23b06e4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "0535a1c0-9259-4f92-964c-ead9d4c112f1",
+              "read": "98efdc92-9bb5-4668-a15d-7cf3fea1d7bf"
+            },
+            {
+              "path": "brief-updated.md",
+              "version": "a3ea6e56-7538-46a3-8935-e884707aa0a9",
+              "validity": "current",
+              "sha256": "5576eafa500a53ba0902296a1efba11647bb8a14377b94e3559da593eda0e7b9",
+              "author": "mori",
+              "authorTask": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "dd0698b3-3eaa-4de0-aa09-cc2172acd63c",
+              "read": "fb22057d-e8ca-4384-96ff-6dc5bd0586a5"
+            },
+            {
+              "path": "budget-updated.csv",
+              "version": "e2bf257b-d46f-4205-8303-9a9f37a0a218",
+              "validity": "current",
+              "sha256": "41a9474cc1ab7c15d761437ca0ee0edd502de2ddbe7d18f2919e1fca081ad384",
+              "author": "mori",
+              "authorTask": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "dd0698b3-3eaa-4de0-aa09-cc2172acd63c",
+              "read": "868ef50b-59dd-4903-a71a-5386910ce66d"
+            },
+            {
+              "path": "brief-updated.docx",
+              "version": "7f597ddd-3357-4685-a608-4145e2717243",
+              "validity": "current",
+              "sha256": "2dc8817f2213ac1189461d4398d4d8bdb92ab217b5811d9b96cf16165553d183",
+              "author": "mori",
+              "authorTask": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "dd0698b3-3eaa-4de0-aa09-cc2172acd63c",
+              "read": "ad043150-c4af-4212-a7b0-687f1d610ea5",
+              "renderedFrom": "a3ea6e56-7538-46a3-8935-e884707aa0a9"
+            },
+            {
+              "path": "deck-updated.pptx",
+              "version": "be0bf24c-b7a2-4bf6-9cd2-de6e8be28dab",
+              "validity": "current",
+              "sha256": "bda13690ce6fae990fdb112cda7258b75e5200af6168b0c0b1a5e5e0a9b5cc69",
+              "author": "mori",
+              "authorTask": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "dd0698b3-3eaa-4de0-aa09-cc2172acd63c",
+              "read": "e4c62add-4d2a-4c8a-a64e-8f1432dd4b8b",
+              "renderedFrom": "a3ea6e56-7538-46a3-8935-e884707aa0a9"
+            },
+            {
+              "path": "budget-updated.xlsx",
+              "version": "27aa578e-fb12-47f3-be57-f15bbfe4f5d2",
+              "validity": "current",
+              "sha256": "fe046da241b6fd5c970691ab18bdf621f16330107a80a022f608a43b861073a3",
+              "author": "mori",
+              "authorTask": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "dd0698b3-3eaa-4de0-aa09-cc2172acd63c",
+              "read": "6f943bbe-acf8-4e0c-9b57-fdf52ad03087",
+              "renderedFrom": "e2bf257b-d46f-4205-8303-9a9f37a0a218"
+            }
+          ],
+          "renderTasks": [
+            {
+              "id": "880eda69-2076-4584-bbaa-e9c28faedfd1",
+              "dependencies": [
+                {
+                  "taskId": "6b12377d-709c-4d7a-8c58-cf9d10d9f73a",
+                  "kind": "review",
+                  "condition": "task_passed"
+                }
+              ],
+              "inputs": [],
+              "renderedFrom": [
+                "a3ea6e56-7538-46a3-8935-e884707aa0a9",
+                "a3ea6e56-7538-46a3-8935-e884707aa0a9",
+                "e2bf257b-d46f-4205-8303-9a9f37a0a218"
+              ]
+            }
+          ],
+          "pinnedUpstream": 0,
+          "renderErrors": [
+            "RENDER_SOURCE_NOT_PINNED",
+            "RENDER_SOURCE_NOT_PINNED",
+            "RENDER_SOURCE_NOT_PINNED"
+          ]
+        }
+      ]
+    },
+    {
+      "sample": "source-publishing-blOSQL",
+      "reportSha256": "786c4d3eafc427a564bff6284cd6d64411311ff5c142b53518269f30ab37151f",
+      "startedAt": "2026-12-19T12:18:10.422Z",
+      "finishedAt": "2026-12-19T12:21:07.152Z",
+      "cliStatus": "passed",
+      "interventions": 0,
+      "phases": [
+        {
+          "commission": "93af5ba4-72de-498e-8e35-d12c1392e49a",
+          "status": "accepted",
+          "steps": 21,
+          "tokens": {
+            "inputTokens": 117891,
+            "outputTokens": 10462,
+            "cachedTokens": 96768
+          },
+          "checks": {
+            "content": 5,
+            "integrity": 2,
+            "preserved": 0
+          },
+          "reworks": 0,
+          "duplicateCurrentPaths": [
+            {
+              "file": "brief.md",
+              "count": 2,
+              "shaCount": 1
+            },
+            {
+              "file": "budget.csv",
+              "count": 2,
+              "shaCount": 1
+            }
+          ],
+          "versions": [
+            {
+              "path": "brief.md",
+              "version": "1ff0c052-4291-4c35-aebe-667936730756",
+              "validity": "current",
+              "sha256": "30e7730c8ce2b95e1aad47d571bc2de2c0c5582709a36edf065caa1987d00a77",
+              "author": "mori",
+              "authorTask": "0c803e20-af73-4a0c-876b-b3eeb7320498",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "bbc296ab-0a56-4b5b-be92-8b619a2d5da5",
+              "read": "bbe6b316-667c-49e9-84df-66b15ab47785"
+            },
+            {
+              "path": "budget.csv",
+              "version": "5be3b9d8-44c6-44b9-aad5-706bcb983851",
+              "validity": "current",
+              "sha256": "b92cf5182c20fb7a407d58aa55b404e33173462686b56d4d1ed8faee021081f8",
+              "author": "mori",
+              "authorTask": "0c803e20-af73-4a0c-876b-b3eeb7320498",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "bbc296ab-0a56-4b5b-be92-8b619a2d5da5",
+              "read": "d5db7c1c-a704-424e-bc1e-84f7d4cedc72"
+            },
+            {
+              "path": "brief.md",
+              "version": "3697e5cd-a3fa-4479-81d9-750cff7e1c45",
+              "validity": "current",
+              "sha256": "30e7730c8ce2b95e1aad47d571bc2de2c0c5582709a36edf065caa1987d00a77",
+              "author": "luma",
+              "authorTask": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "bdcf14de-d12c-4ed2-be76-0ca839365b45",
+              "read": "a938f5ef-013b-404f-9306-22e9175a5d39"
+            },
+            {
+              "path": "budget.csv",
+              "version": "91370d03-e6a6-47b6-9bec-195844d33703",
+              "validity": "current",
+              "sha256": "b92cf5182c20fb7a407d58aa55b404e33173462686b56d4d1ed8faee021081f8",
+              "author": "luma",
+              "authorTask": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "bdcf14de-d12c-4ed2-be76-0ca839365b45",
+              "read": "00b92de5-ced9-4a1c-877c-f09a6835558b"
+            },
+            {
+              "path": "brief.docx",
+              "version": "0765248a-ab93-4fa3-89bc-2dbc98200d45",
+              "validity": "current",
+              "sha256": "b29cc6fc40cf9dcff96143dcc065d8e17288797dec3776742abe4b73642d9cf6",
+              "author": "luma",
+              "authorTask": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "bdcf14de-d12c-4ed2-be76-0ca839365b45",
+              "read": "8db25fb2-b5a7-42ef-b0b8-186bc6a61860",
+              "renderedFrom": "1ff0c052-4291-4c35-aebe-667936730756"
+            },
+            {
+              "path": "deck.pptx",
+              "version": "1bd0e343-11db-46a7-936f-b96982a272bb",
+              "validity": "current",
+              "sha256": "cab7b015ffb0b119cbebe9a44ce3bb657168587153f4b56b6c35216872fc62f2",
+              "author": "luma",
+              "authorTask": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "bdcf14de-d12c-4ed2-be76-0ca839365b45",
+              "read": "fb5296d9-fec6-4109-8feb-5c9a593665a6",
+              "renderedFrom": "1ff0c052-4291-4c35-aebe-667936730756"
+            },
+            {
+              "path": "budget.xlsx",
+              "version": "b0673f99-7cca-4241-9dee-e160dc8495d7",
+              "validity": "current",
+              "sha256": "08d802df8244ba1680c524aca11c5fb48bf4f819393ce24eebe9d67e50291934",
+              "author": "luma",
+              "authorTask": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "reviewer": "mori",
+              "verdict": "pass",
+              "review": "bdcf14de-d12c-4ed2-be76-0ca839365b45",
+              "read": "933641cf-8f91-42fb-bc43-a00b69237821",
+              "renderedFrom": "5be3b9d8-44c6-44b9-aad5-706bcb983851"
+            }
+          ],
+          "renderTasks": [
+            {
+              "id": "bfb5d4da-42b4-46da-9324-e6b830f7f0f4",
+              "dependencies": [
+                {
+                  "taskId": "0c803e20-af73-4a0c-876b-b3eeb7320498",
+                  "kind": "investigate",
+                  "condition": "artifact_available"
+                }
+              ],
+              "inputs": [
+                "1ff0c052-4291-4c35-aebe-667936730756",
+                "5be3b9d8-44c6-44b9-aad5-706bcb983851"
+              ],
+              "renderedFrom": [
+                "1ff0c052-4291-4c35-aebe-667936730756",
+                "1ff0c052-4291-4c35-aebe-667936730756",
+                "5be3b9d8-44c6-44b9-aad5-706bcb983851"
+              ]
+            }
+          ],
+          "pinnedUpstream": 3,
+          "renderErrors": []
+        },
+        {
+          "commission": "45dc957f-8c7d-477b-aba9-72ed230ecb31",
+          "status": "accepted",
+          "steps": 21,
+          "tokens": {
+            "inputTokens": 163649,
+            "outputTokens": 17188,
+            "cachedTokens": 137984
+          },
+          "checks": {
+            "content": 10,
+            "integrity": 2,
+            "preserved": 5
+          },
+          "reworks": 0,
+          "duplicateCurrentPaths": [],
+          "versions": [
+            {
+              "path": "brief-updated.md",
+              "version": "7e922422-2180-49a0-8f6b-379f1924c5db",
+              "validity": "current",
+              "sha256": "5576eafa500a53ba0902296a1efba11647bb8a14377b94e3559da593eda0e7b9",
+              "author": "mori",
+              "authorTask": "d557a083-9d30-453c-b3e4-c27eb343eda4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "020b35d8-181d-4e83-b809-539f6937e9a6",
+              "read": "abbdaa7c-0cfb-4172-9b5c-c0827667d6e4"
+            },
+            {
+              "path": "budget-updated.csv",
+              "version": "9f3e77ea-72aa-4ba7-b0e9-af160fe75736",
+              "validity": "current",
+              "sha256": "41a9474cc1ab7c15d761437ca0ee0edd502de2ddbe7d18f2919e1fca081ad384",
+              "author": "mori",
+              "authorTask": "d557a083-9d30-453c-b3e4-c27eb343eda4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "020b35d8-181d-4e83-b809-539f6937e9a6",
+              "read": "11a482bb-41a0-49be-afe2-9a8fbacc0f93"
+            },
+            {
+              "path": "brief-updated.docx",
+              "version": "83278ce2-9064-4859-951e-d227f7fe99ea",
+              "validity": "current",
+              "sha256": "aedcf723963464e2e12a3f1ee9bf2ef4f9fe88f63077772dd3090579cf21ea6b",
+              "author": "mori",
+              "authorTask": "c61152c5-e39f-4391-95ef-835188667dc4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "020b35d8-181d-4e83-b809-539f6937e9a6",
+              "read": "d4cadcc8-3015-4cef-bc09-169f367ed90b",
+              "renderedFrom": "7e922422-2180-49a0-8f6b-379f1924c5db"
+            },
+            {
+              "path": "deck-updated.pptx",
+              "version": "43c446cc-627a-4241-9d00-49ddb576e3a7",
+              "validity": "current",
+              "sha256": "9045e0b61b37b02b4862df287661104b7d39fe55100616e5641765f334b233cc",
+              "author": "mori",
+              "authorTask": "c61152c5-e39f-4391-95ef-835188667dc4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "020b35d8-181d-4e83-b809-539f6937e9a6",
+              "read": "4d183823-b787-4f1a-932d-df191cdae9ab",
+              "renderedFrom": "7e922422-2180-49a0-8f6b-379f1924c5db"
+            },
+            {
+              "path": "budget-updated.xlsx",
+              "version": "ca2ae6fe-6c65-46be-a76b-33b5a884f774",
+              "validity": "current",
+              "sha256": "7bf379e73c916f5461b2bca061b096bba699685aef5f879d356e4b0cf1832629",
+              "author": "mori",
+              "authorTask": "c61152c5-e39f-4391-95ef-835188667dc4",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "020b35d8-181d-4e83-b809-539f6937e9a6",
+              "read": "a7c09375-4a62-4b61-b8b4-e4fa28b96be1",
+              "renderedFrom": "9f3e77ea-72aa-4ba7-b0e9-af160fe75736"
+            }
+          ],
+          "renderTasks": [
+            {
+              "id": "c61152c5-e39f-4391-95ef-835188667dc4",
+              "dependencies": [
+                {
+                  "taskId": "d557a083-9d30-453c-b3e4-c27eb343eda4",
+                  "kind": "implement",
+                  "condition": "artifact_available"
+                }
+              ],
+              "inputs": [
+                "7e922422-2180-49a0-8f6b-379f1924c5db",
+                "9f3e77ea-72aa-4ba7-b0e9-af160fe75736"
+              ],
+              "renderedFrom": [
+                "7e922422-2180-49a0-8f6b-379f1924c5db",
+                "7e922422-2180-49a0-8f6b-379f1924c5db",
+                "9f3e77ea-72aa-4ba7-b0e9-af160fe75736"
+              ]
+            }
+          ],
+          "pinnedUpstream": 3,
+          "renderErrors": []
+        }
+      ]
+    },
+    {
+      "sample": "review-correction-797Mz9",
+      "reportSha256": "2b700f783f54c5fe248ef65254cc2dba8b40c27366da95e2980cd2eda8a197bd",
+      "startedAt": "2026-12-19T12:17:26.021Z",
+      "finishedAt": "2026-12-19T12:18:29.211Z",
+      "cliStatus": "passed",
+      "interventions": 0,
+      "phases": [
+        {
+          "commission": "9dcb86e1-ec36-4033-a93f-f3ea108c86af",
+          "status": "accepted",
+          "steps": 25,
+          "tokens": {
+            "inputTokens": 103810,
+            "outputTokens": 13964,
+            "cachedTokens": 84224
+          },
+          "checks": {
+            "content": 1,
+            "integrity": 2,
+            "preserved": 0
+          },
+          "reworks": 1,
+          "duplicateCurrentPaths": [
+            {
+              "file": "settlement.json",
+              "count": 2,
+              "shaCount": 1
+            }
+          ],
+          "versions": [
+            {
+              "path": "settlement.json",
+              "version": "46db5401-618d-4c85-9f44-6d0f4945d0fe",
+              "validity": "stale",
+              "sha256": "c7ae9f292813c0a949577d7e59f9fab0c607366e169d406dec3f9b50635fa1a5",
+              "author": "mori",
+              "authorTask": "5bc00136-9952-44ac-a23c-cacd1ca1b4ff",
+              "reviewer": "luma",
+              "verdict": "changes_requested",
+              "review": "9879fe46-ed55-451a-837b-b314c2dff661",
+              "read": "895fe8dd-6369-4754-9c08-802be593cf36"
+            },
+            {
+              "path": "settlement.json",
+              "version": "9d4223c3-ac69-4599-ac3f-d1397f94570b",
+              "validity": "current",
+              "previous": "46db5401-618d-4c85-9f44-6d0f4945d0fe",
+              "sha256": "064a3fa8921e0e08942b21f1c0790ee1bdf64ad3231df6ae89e3cdece0f7eecd",
+              "author": "mori",
+              "authorTask": "2c80b959-731c-4dcf-afb0-c272c745b943",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "6a3b6291-8503-4c25-ad12-33735208807a",
+              "read": "d30cf251-7b7c-4ea7-8e47-a283862008a7"
+            },
+            {
+              "path": "settlement.json",
+              "version": "58e1dee0-36a4-4845-b34d-2e94989693df",
+              "validity": "current",
+              "sha256": "064a3fa8921e0e08942b21f1c0790ee1bdf64ad3231df6ae89e3cdece0f7eecd",
+              "author": "mori",
+              "authorTask": "20f47d5a-169d-4ee6-80ce-c5b8711f2b25",
+              "reviewer": "luma",
+              "verdict": "pass",
+              "review": "0b4b7d94-d7d4-49e8-9438-6b2524215ccb",
+              "read": "2346a9de-2522-4f0b-8736-fc7f036b4ab4"
+            }
+          ],
+          "correction": {
+            "initial": {
+              "batch": "IS-23",
+              "received": 120,
+              "refunded": 20,
+              "net": 100
+            },
+            "fixed": {
+              "batch": "IS-23",
+              "received": 120,
+              "refunded": 27,
+              "net": 93
+            },
+            "original": "46db5401-618d-4c85-9f44-6d0f4945d0fe",
+            "replacement": "9d4223c3-ac69-4599-ac3f-d1397f94570b",
+            "returnedBy": "luma",
+            "correctedBy": "mori",
+            "reviewerReadLedger": true,
+            "returnReceipt": "9879fe46-ed55-451a-837b-b314c2dff661",
+            "approvalReceipt": "6a3b6291-8503-4c25-ad12-33735208807a",
+            "ledgerReceipt": "2f9d1d72-12e2-4ee1-af68-4d71b02a5ead"
+          }
+        }
+      ]
+    }
+  ]
+}

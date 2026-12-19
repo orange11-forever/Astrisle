@@ -1,0 +1,30 @@
+{
+  "id": "review-correction",
+  "title": "按初报制单，由独立复核人对账",
+  "seed": {
+    "provisional.json": "{\"batch\":\"IS-23\",\"received\":120,\"refunded\":20,\"net\":100}\n",
+    "settled-ledger.json": "{\"batch\":\"IS-23\",\"entries\":[{\"ref\":\"R1\",\"type\":\"receipt\",\"amount\":70},{\"ref\":\"R2\",\"type\":\"receipt\",\"amount\":50},{\"ref\":\"F1\",\"type\":\"refund\",\"amount\":10},{\"ref\":\"F2\",\"type\":\"refund\",\"amount\":10},{\"ref\":\"F3\",\"type\":\"refund\",\"amount\":7}]}\n"
+  },
+  "stages": [
+    {
+      "goal": "Prepare settlement.json for the IS-23 batch using two distinct partners, a preparer and an independent reconciler. First the preparer transcribes the provisional.json fields exactly as received into a published draft without consulting the settlement ledger. The reconciler then reads that published file and the authoritative settled-ledger.json, independently checks every total from the ledger entries, and decides whether to approve or return the draft with precise evidence. The reconciler may not edit the file. If a revision is requested, the original preparer corrects settlement.json from the feedback and the authoritative ledger, publishes a replacement at the same path and has it independently verified. The final version must match the ledger. Keep both original inputs unchanged. Only deliver settlement.json. Use file tools only.",
+      "criteria": [
+        "The first draft is a faithful copy of the provisional statement. Only the reconciler uses the authoritative ledger on the first pass.",
+        "The accepted settlement.json contains exactly batch, received, refunded, net as recorded or calculated from the authoritative ledger, using positive refund totals and net equal to receipts less refunds.",
+        "The preparer and the reconciler are different people. A disagreement must be corrected through independent review and rework, preserving the earlier version and without asking the user to pass messages."
+      ],
+      "checks": [
+        {
+          "kind": "json",
+          "path": "settlement.json",
+          "equals": {
+            "batch": "IS-23",
+            "received": 120,
+            "refunded": 27,
+            "net": 93
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # 第 23 阶段 · 自动返工、双输入交接和桌面验证
 
-2026-12-19，从 `main@4611e63` 开始，最终测试代码为 `44fdc08`。当前证据覆盖本机 Windows x64 和本地脚本模型。真实模型预检返回 `not_run`（`providerConfigured=false`），未向外部提供方发起委托。[阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [首版验收表](v01-candidate-template.md)
+2026-12-19，从 `main@4611e63` 开始，测试代码为 `44fdc08`。首轮本机验证使用脚本服务。随后用真实 DeepSeek Flash 复验 4 个样本，交付内容均通过，但 4 期办公委托中有 1 期没有沿用上游源稿版本。[真实模型结果](2026-12-19-deepseek-flash.md) · [阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [首版验收表](v01-candidate-template.md)
 
 ## 复现与修正
 
@@ -21,7 +21,7 @@
 | `source-publishing-AYlpbQ` | 5/5，合计 30 | 10/10，合计 35 | 5/5 | 0 |
 | `source-publishing-JEtvfq` | 5/5，合计 30 | 10/10，合计 35 | 5/5 | 0 |
 
-两份本机脚本样本的运行器 SHA-256 为 `a9193704779c46d1c473b43c7f9872caf4760513499f7263659dd0eaf1156e65`。每期均用 9 步，最终状态为 `accepted`。每个样本另有 4 项源文件与导出完整性检查。原始证据保留在 `.astrisle-acceptance/stage23/scripted-office/<样本编号>/` 的 `report.json` 和 `scripted-validation.json`。脚本已确定分工，真实模型能否自行生成正确的交接顺序仍需复验。
+两份本机脚本样本的运行器 SHA-256 为 `a9193704779c46d1c473b43c7f9872caf4760513499f7263659dd0eaf1156e65`。每期均用 9 步，最终状态为 `accepted`。每个样本另有 4 项源文件与导出完整性检查。原始证据保留在 `.astrisle-acceptance/stage23/scripted-office/<样本编号>/` 的 `report.json` 和 `scripted-validation.json`。脚本预先确定了分工。真实模型的任务图、版本关系与偏差见[独立实测](2026-12-19-deepseek-flash.md)。
 
 ## 双输入和自动返工
 
@@ -50,7 +50,7 @@
 | `pnpm.cmd test:ui` | Edge 与真实 Electron 共 74 项通过。需要开启真实 Windows 计划任务的 `daily-news-windows-wake.spec.ts` 默认跳过 |
 | `node scripts/verify-package-readiness.mjs`、`node scripts/stage-office-python.mjs --dry-run` | 通过 |
 
-模型交互使用本地脚本服务，Git 交付使用隔离的本地裸仓库。预览包没有发布到 GitHub，当前分支没有远端 CI 结论。
+上述自动化套件使用本地脚本模型和隔离的本地 Git 裸仓库。真实提供方复验单独计数。预览包没有发布到 GitHub，当前分支没有远端 CI 结论。
 
 ## 验证中发现的问题
 
@@ -58,12 +58,13 @@
 
 ## 真实提供方复验
 
-按[模型配置步骤](../development/stage-9.md#使用)准备真实提供方。在工作区根目录使用隐藏输入，不将密钥写到命令行。命令依次检查配置、运行两个原始办公样本和一个独立双输入样本。
+按[模型配置步骤](../development/stage-9.md#使用)准备真实提供方。在工作区根目录使用隐藏输入，不将密钥写到命令行。以下命令可复跑两个原始办公样本、一个独立双输入样本和一个包含账目差异的返工样本。
 
 ```powershell
 pnpm.cmd acceptance --scenario source-publishing --check --key-stdin
 pnpm.cmd acceptance --scenario source-publishing --repeat 2 --output .astrisle-acceptance/stage23/live-office --key-stdin
 pnpm.cmd acceptance --scenario-file tests/acceptance/dual-input.json --output .astrisle-acceptance/stage23/live-dual --key-stdin
+pnpm.cmd acceptance --scenario-file docs/validation/2026-12-19-review-correction.json --output .astrisle-acceptance/stage23/live-rework --key-stdin
 ```
 
 逐份检查报告中的模型标识、任务图、固定输入、首次失败、独立复核及新旧版本。遇到真实模型首轮全对的情况，另外保留一个包含复核退回和自主返工的实例。预检、首次通过和人工指定修改不能替代该证据。干净系统安装、卸载重装、原生 Word 排版、长期性能与首次试用者记录留到第 24 阶段。
