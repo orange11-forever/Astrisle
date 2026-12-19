@@ -73,6 +73,94 @@ it('normalizes direct review dependencies so author review cannot deadlock on ta
   }));
   expect(validatePlan(explicit, criteria)[1].dependencyKinds?.build).toBe('artifact_available');
 });
+it.each([false, true])(
+  'pins every direct author behind a review gate (reversed plan: %s)',
+  (reverse) => {
+    const research = { ...valid[0], key: 'research', kind: 'investigate', title: 'Prepare facts' };
+    const review = { ...valid[1], dependencies: ['build', 'research'] };
+    const renderer = {
+      ...valid[0],
+      key: 'render',
+      agentId: 'luma',
+      title: 'Produce deliverables from reviewed sources',
+      dependencies: ['check'],
+      dependencyKinds: reverse ? { check: 'artifact_available' } : undefined,
+    };
+    const renderReview = {
+      ...valid[1],
+      key: 'review-render',
+      agentId: 'mori',
+      dependencies: ['render'],
+      dependencyKinds: undefined,
+    };
+    const plan = [valid[0], research, review, renderer, renderReview];
+    if (reverse) plan.reverse();
+    const original = structuredClone(plan);
+    const normalized = validatePlan(plan, criteria);
+    const consumer = normalized.find((task) => task.key === 'render')!;
+    expect(consumer.dependencies).toEqual(['check', 'build', 'research']);
+    expect(consumer.dependencyKinds).toEqual({
+      check: 'task_passed',
+      build: 'artifact_available',
+      research: 'artifact_available',
+    });
+    expect(normalized.find((task) => task.key === 'review-render')?.dependencies).toEqual([
+      'render',
+    ]);
+    expect(plan).toEqual(original);
+  },
+);
+it('adds only missing author dependencies across multiple review gates and leaves review scopes unchanged', () => {
+  const research = { ...valid[0], key: 'research', kind: 'investigate' };
+  const source = { ...valid[0], key: 'source' };
+  const firstReview = { ...valid[1], dependencies: ['build', 'research'] };
+  const secondReview = {
+    ...valid[1],
+    key: 'second-review',
+    dependencies: ['check', 'research', 'source'],
+    dependencyKinds: { check: 'artifact_available' },
+  };
+  const consumer = {
+    ...valid[0],
+    key: 'render',
+    agentId: 'luma',
+    dependencies: ['second-review', 'check', 'build', 'research', 'check'],
+    dependencyKinds: {
+      'second-review': 'task_passed',
+      build: 'task_passed',
+      research: 'artifact_available',
+    },
+  };
+  const renderReview = {
+    ...valid[1],
+    key: 'review-render',
+    agentId: 'mori',
+    dependencies: ['render'],
+    dependencyKinds: undefined,
+  };
+  const normalized = validatePlan(
+    [renderReview, consumer, source, secondReview, research, firstReview, valid[0]],
+    criteria,
+  );
+  expect(normalized.find((task) => task.key === 'render')).toMatchObject({
+    dependencies: ['second-review', 'check', 'build', 'research', 'source'],
+    dependencyKinds: {
+      'second-review': 'task_passed',
+      check: 'task_passed',
+      build: 'task_passed',
+      research: 'artifact_available',
+      source: 'artifact_available',
+    },
+  });
+  expect(normalized.find((task) => task.key === 'second-review')).toMatchObject({
+    dependencies: ['check', 'research', 'source'],
+    dependencyKinds: {
+      check: 'task_passed',
+      research: 'artifact_available',
+      source: 'artifact_available',
+    },
+  });
+});
 it('requires direct independent review of preparatory outputs instead of transitive coverage', () => {
   const research = { ...valid[0], key: 'research', title: 'Read inputs', kind: 'investigate' };
   const build = { ...valid[0], dependencies: ['research'] };

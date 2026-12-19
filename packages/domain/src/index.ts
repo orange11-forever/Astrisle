@@ -86,15 +86,27 @@ export function validatePlan(
     for (const [key, kind] of Object.entries(t.dependencyKinds ?? {}))
       if (!t.dependencies.includes(key) || !['artifact_available', 'task_passed'].includes(kind))
         throw new Error('Invalid dependency condition');
-  // A direct reviewer must be runnable while its author awaits review.
+  // Reviews are completion gates and publish no artifacts. Consumers still need
+  // direct author dependencies to pin the files that the gate reviewed.
   for (const task of tasks) {
-    if (task.kind !== 'review') continue;
-    task.dependencyKinds = { ...task.dependencyKinds };
-    for (const dependency of task.dependencies) {
-      const author = tasks.find((t) => t.key === dependency)!;
-      if (author.kind !== 'review') {
-        if (author.agentId === task.agentId)
+    task.dependencies = [...new Set(task.dependencies)];
+    for (const dependency of [...task.dependencies]) {
+      const predecessor = tasks.find((t) => t.key === dependency)!;
+      if (predecessor.kind === 'review') {
+        task.dependencyKinds ??= {};
+        task.dependencyKinds[dependency] = 'task_passed';
+        if (task.kind === 'review') continue;
+        for (const key of predecessor.dependencies) {
+          const author = tasks.find((t) => t.key === key)!;
+          if (author.kind === 'review' || task.dependencies.includes(key)) continue;
+          task.dependencies.push(key);
+          task.dependencyKinds[key] = 'artifact_available';
+        }
+      } else if (task.kind === 'review') {
+        // A direct reviewer must be runnable while its author awaits review.
+        if (predecessor.agentId === task.agentId)
           throw new Error('An author cannot review their own work');
+        task.dependencyKinds ??= {};
         task.dependencyKinds[dependency] = 'artifact_available';
       }
     }

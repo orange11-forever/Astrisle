@@ -49,7 +49,7 @@ export const runtimeTools: ToolDefinition[] = [
   ),
   tool(
     'submit_artifact',
-    'Publish an actual file inside your task workspace as an immutable version. Call after writing it. Record the returned artifact and version IDs. Use sourceEvidenceIds to bind successful original-source web_read receipts from your own task.',
+    'Publish an actual file created by your task as an immutable version. Record the returned artifact and version IDs. Use pinned upstream files directly without publishing them again. Publish only your own outputs at distinct paths. Use sourceEvidenceIds to bind successful original-source web_read receipts from your own task.',
     {
       path: string,
       name: string,

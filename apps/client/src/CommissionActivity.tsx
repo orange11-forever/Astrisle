@@ -19,6 +19,7 @@ const eventLabels: Record<string, string> = {
   input_requested: '需要你的回复',
   request_answered: '已收到回复',
   artifact_available: '已发布成果版本',
+  artifact_reused: '已沿用上游成果版本',
   review_submitted: '已提交复核意见',
   rework_created: '已创建返工任务',
   dependent_requeued: '上游已返工，下游任务重新排队',

@@ -88,6 +88,7 @@ import {
 import { recoverRuntimeState, requireCallReconciliation } from './runtime-recovery';
 import { RuntimeBudgetClock } from './runtime-budget-clock';
 import { runCommissionPlanner } from './runtime-planner';
+import { dependencyArtifacts, hasAmbiguousOutputs } from './artifact-outputs';
 import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
 export interface RuntimeService {
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
@@ -402,7 +403,10 @@ class Runtime implements RuntimeService {
     this.dailyNews.ackTaskCleanup(workspaceId);
   }
   async exportWorkspace(id: string, destination: string): Promise<CommandResult> {
-    await exportWorkspaceStorage(this.store.get(id).workspace, destination);
+    const snapshot = this.store.get(id);
+    if (hasAmbiguousOutputs(snapshot))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再导出项目。', 'path_conflict');
+    await exportWorkspaceStorage(snapshot.workspace, destination);
     return result(true, '项目候选版本已导出到新目录');
   }
   async exportSourceArtifact(
@@ -771,10 +775,7 @@ class Runtime implements RuntimeService {
             task.error !== webSourcesUnverified
           )
             continue;
-          const inputs = s.artifacts.filter(
-            (artifact) =>
-              artifact.validity === 'current' && task.dependencies.includes(artifact.taskId),
-          );
+          const inputs = dependencyArtifacts(s, task);
           if (
             !inputs.some((artifact) => artifact.webSources?.length) ||
             inputs.length !== task.inputVersions.length ||
@@ -1063,6 +1064,8 @@ class Runtime implements RuntimeService {
     const artifact = s.artifacts.find((a) => a.id === input.artifactId);
     if (artifact?.versionId !== input.versionId || artifact.validity !== 'current')
       return result(false, 'The selected artifact version is no longer current', 'stale_version');
+    if (hasAmbiguousOutputs(s, [artifact.id]))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再提出返工。', 'path_conflict');
     if (s.commission.acceptedArtifactIds.includes(artifact.id))
       return result(false, 'The selected artifact has already been accepted', 'artifact_accepted');
     if (['accepted', 'cancelled', 'failed'].includes(s.commission.status))
@@ -1121,6 +1124,8 @@ class Runtime implements RuntimeService {
   }
   async accept(id: string, artifactIds: string[]): Promise<CommandResult> {
     const s = this.store.get(id);
+    if (hasAmbiguousOutputs(s, artifactIds))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再验收。', 'path_conflict');
     if (
       !artifactIds.length ||
       artifactIds.some((id) => !s.artifacts.some((a) => a.id === id && a.validity === 'current'))
@@ -1149,6 +1154,8 @@ class Runtime implements RuntimeService {
     const response = this.store.transaction(() => {
       // Revalidation and acceptance share the same SQLite write lock.
       const latest = this.store.get(id);
+      if (hasAmbiguousOutputs(latest, artifactIds))
+        return result(false, '同一路径存在多份当前成果，请先核对版本，再验收。', 'path_conflict');
       if (latest.commission.revision !== s.commission.revision)
         return result(
           false,
@@ -1471,11 +1478,8 @@ class Runtime implements RuntimeService {
           }));
     const reworkBase = reworkOutputs.find((a) => a.id === task.artifactRework?.artifactId);
     if (task.artifactRework && !reworkBase) throw new Error('Previous rework version is missing');
-    const inputs = initial.artifacts.filter(
-      (a) =>
-        a.validity === 'current' &&
-        task.dependencies.includes(a.taskId) &&
-        !reworkOutputs.some((output) => output.relativePath === a.relativePath),
+    const inputs = dependencyArtifacts(initial, task).filter(
+      (a) => !reworkOutputs.some((output) => output.relativePath === a.relativePath),
     );
     const pin = async (a: Artifact) => {
       const path = resolve(workPath, a.relativePath);

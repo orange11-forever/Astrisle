@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ProjectSnapshot, Task } from '../../contracts/src/index';
 import { invalidateLineage } from '../../domain/src/index';
 import { freshTask, scheduleArtifactRework } from './artifact-rework';
+import { dependencyArtifacts, selfReviewsOutput } from './artifact-outputs';
 import { hasReviewedWebSources } from './web-research';
 import {
   artifactInspectionTools,
@@ -24,14 +25,16 @@ export async function executeReviewSubmission(
   if (task.kind !== 'review') throw new Error('Only review tasks can submit_review');
   const versions = args.versionIds as string[],
     evidenceIds = args.evidenceIds as string[];
-  const authors = s.tasks.filter((t) => task.dependencies.includes(t.id) && t.kind !== 'review');
-  if (authors.some((t) => t.agentId === task.agentId))
+  const producers = s.tasks.filter((t) => task.dependencies.includes(t.id) && t.kind !== 'review');
+  const reviewArtifacts = dependencyArtifacts(s, task);
+  const authors = s.tasks.filter((t) => reviewArtifacts.some((a) => a.taskId === t.id));
+  if (
+    producers.some((t) => t.agentId === task.agentId) ||
+    selfReviewsOutput(s, task, reviewArtifacts)
+  )
     throw new Error('An author cannot review their own work');
-  const expected = s.artifacts
-    .filter((a) => authors.some((t) => t.id === a.taskId) && a.validity === 'current')
-    .map((a) => a.versionId);
+  const expected = reviewArtifacts.map((a) => a.versionId);
   let verdict = String(args.verdict);
-  const reviewArtifacts = s.artifacts.filter((a) => expected.includes(a.versionId));
   const decisionHashes = workPath ? await computePinnedHashes(workPath, reviewArtifacts) : {};
   const latest = ctx.store.get(id);
   const latestTask = latest.tasks.find((t) => t.id === taskId);
@@ -41,9 +44,9 @@ export async function executeReviewSubmission(
       code: 'REVIEW_SUPERSEDED',
       output: 'A newer version requires a fresh review',
     };
-  const latestVersions = latest.artifacts
-    .filter((a) => a.validity === 'current' && latestTask?.dependencies.includes(a.taskId))
-    .map((a) => a.versionId);
+  const latestVersions = latestTask
+    ? dependencyArtifacts(latest, latestTask).map((a) => a.versionId)
+    : [];
   const unchanged =
     latest.commission.revision === s.commission.revision &&
     latestTask?.status === 'running' &&
@@ -146,7 +149,7 @@ export async function executeReviewSubmission(
       if (verdict === 'pass') {
         t.status = 'passed';
         t.step = 'Independent review passed';
-        for (const author of authors) {
+        for (const author of producers) {
           const a = s.tasks.find((t) => t.id === author.id)!;
           if (a.status === 'awaiting_review') a.status = 'passed';
         }
