@@ -195,7 +195,12 @@ export function scheduleArtifactRework(
 }
 
 function freshTask(task: Task, now: string): Task {
-  const { error: _error, artifactRework: _rework, ...copy } = structuredClone(task);
+  const {
+    error: _error,
+    artifactRework: _rework,
+    rejectedVersionIds: _rejected,
+    ...copy
+  } = structuredClone(task);
   return {
     ...copy,
     id: randomUUID(),

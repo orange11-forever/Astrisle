@@ -197,7 +197,7 @@ export async function executeReviewSubmission(
         for (const author of authors) {
           const old = s.tasks.find((t) => t.id === author.id)!;
           const outputs = s.artifacts.filter((artifact) => artifact.taskId === old.id);
-          const preserveFamily =
+          const restrictOutputs =
             old.replacesTaskId ||
             outputs.some(
               (artifact) => artifact.validity === 'current' && artifact.webSources?.length,
@@ -210,7 +210,12 @@ export async function executeReviewSubmission(
           const rework = {
             ...structuredClone(old),
             id: randomUUID(),
-            ...(preserveFamily && { replacesTaskId: old.id }),
+            // A general correction may add missing deliverables. Remember the exact
+            // rejected versions without imposing a targeted replacement's path list.
+            ...(restrictOutputs && { replacesTaskId: old.id }),
+            rejectedVersionIds: restrictOutputs
+              ? undefined
+              : outputs.filter((a) => expected.includes(a.versionId)).map((a) => a.versionId),
             kind: old.kind === 'office' ? ('implement' as const) : old.kind,
             title: `Rework: ${old.title}`,
             description: `${old.description}\nReview feedback: ${String(args.summary)}\nReworks task ${old.id}`,
@@ -227,7 +232,7 @@ export async function executeReviewSubmission(
             if (
               !dependent.dependencies.includes(old.id) ||
               (dependent.id !== t.id &&
-                (!preserveFamily || !['queued', 'waiting_dependency'].includes(dependent.status)))
+                !['queued', 'waiting_dependency'].includes(dependent.status))
             )
               continue;
             dependent.dependencies = dependent.dependencies.map((dep) =>

@@ -506,7 +506,17 @@ export async function executeRuntimeTool(
         const versions = s.artifacts.filter(
           (x) => x.taskId === taskId && x.relativePath === artifact.relativePath,
         );
-        const parent = versions.at(-1) ?? previousVersion;
+        const parent =
+          versions.at(-1) ??
+          previousVersion ??
+          (task.rejectedVersionIds?.length
+            ? s.artifacts.find(
+                (a) =>
+                  a.validity === 'stale' &&
+                  a.relativePath === artifact.relativePath &&
+                  task.rejectedVersionIds!.includes(a.versionId),
+              )
+            : undefined);
         if (parent?.webSources?.length && !artifact.webSources?.length)
           throw new Error(missingSourceMessage);
         if (parent) artifact.previousVersionId = parent.versionId;

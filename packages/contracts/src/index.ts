@@ -85,6 +85,8 @@ export interface Task {
   /** Older saved commissions can still contain a retired Office task. */
   kind: TaskKind | 'office';
   replacesTaskId?: string;
+  /** Rejected originals for ordinary review feedback, which may also require new files. */
+  rejectedVersionIds?: string[];
   artifactRework?: Pick<
     ArtifactReworkInput,
     'artifactId' | 'versionId' | 'instruction' | 'requestId'

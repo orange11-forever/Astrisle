@@ -30,6 +30,7 @@ async function fixture(
   mode:
     | 'normal'
     | 'rework'
+    | 'rework_chain'
     | 'weak'
     | 'mutate'
     | 'forge'
@@ -55,7 +56,12 @@ async function fixture(
 ) {
   const native = mode === 'native' || mode === 'native_single';
   const chained = mode === 'targeted_chain';
-  const linked = mode === 'targeted' || mode === 'native' || mode === 'collision' || chained;
+  const linked =
+    mode === 'targeted' ||
+    mode === 'native' ||
+    mode === 'collision' ||
+    chained ||
+    mode === 'rework_chain';
   const sourcePath = native ? 'draft.md' : 'result.txt';
   const derivedPath = native ? 'memo.docx' : mode === 'collision' ? sourcePath : 'derived.txt';
   const renderAndPublish = () => [
@@ -171,7 +177,7 @@ async function fixture(
         ];
       } else {
         let content =
-          mode === 'rework' && !first.task.title.startsWith('Rework:')
+          (mode === 'rework' || mode === 'rework_chain') && first.task.title === 'Create real file'
             ? 'incorrect'
             : 'verified result';
         if (native)
@@ -198,6 +204,13 @@ async function fixture(
           call('complete_task', { summary: 'Real file published' }),
         ];
         if (mode === 'native_single') calls.splice(-1, 0, ...renderAndPublish());
+        if (mode === 'rework_chain' && first.task.title.startsWith('Rework:'))
+          calls.splice(
+            -1,
+            0,
+            call('workspace_write', { path: 'notes.txt', content: 'Missing explanation' }),
+            call('submit_artifact', { path: 'notes.txt', name: 'Notes', mediaType: 'text/plain' }),
+          );
         if (mode === 'native_single' && !first.task.artifactRework)
           calls.splice(
             2,
@@ -961,6 +974,33 @@ it('creates linked rework, keeps failed review history, and verifies the replace
     (await runtime.artifact(snapshot.artifacts.find((a) => a.validity === 'current')!.id)).content,
   ).toBe('verified result');
 });
+it('hands the reviewed replacement to a queued consumer after automatic rework', async () => {
+  const { runtime, id } = await fixture('rework_chain');
+  const snapshot = await until(
+    runtime,
+    id,
+    (s) =>
+      s.commission.status === 'awaiting_acceptance' ||
+      s.tasks.some((task) => task.status === 'passed' && task.title.startsWith('Rework:')),
+  );
+  const original = snapshot.artifacts.find((a) => a.validity === 'stale')!;
+  const replacement = snapshot.artifacts.find(
+    (a) => a.validity === 'current' && a.relativePath === 'result.txt',
+  )!;
+  const consumer = snapshot.tasks.find((t) => t.title === 'Build downstream result')!;
+  expect(consumer.dependencies).toContain(replacement.taskId);
+  expect(consumer.dependencies).not.toContain(original.taskId);
+  const delivered = await until(runtime, id, (s) => s.commission.status === 'awaiting_acceptance');
+  const notes = delivered.artifacts.find((a) => a.relativePath === 'notes.txt')!;
+  expect(notes.previousVersionId).toBeUndefined();
+  const versions = [replacement.versionId, notes.versionId];
+  expect(delivered.tasks.find((t) => t.id === consumer.id)?.inputVersions).toEqual(versions);
+  expect(delivered.artifacts.find((a) => a.relativePath === 'derived.txt')?.inputVersions).toEqual(
+    versions,
+  );
+  expect(replacement.previousVersionId).toBe(original.versionId);
+});
+
 it('keeps a review unable to verify when evidence only lists a directory', async () => {
   const { runtime, id } = await fixture('weak');
   const snapshot = await until(runtime, id, (s) =>
