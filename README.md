@@ -17,7 +17,7 @@
 
 Astrisle 是一个面向 Windows 的多 Agent 桌面工作台。伙伴可以从零创建项目、修改代码、撰写报告和演示稿，并通过分工、交接、复核与返工推进委托。3D 场景呈现协作关系，工作面板提供文件、证据、权限和进度。
 
-**Windows 开发预览。** [下载 v0.1.0-dev.1](https://github.com/orange11-forever/Astrisle/releases/tag/v0.1.0-dev.1) 可体验星海工作台、内置蓝发女仆和 Office 文档转换。当前源码进一步修复了复核退回后排队任务仍等待旧稿的问题。已发布的预览包不含这项修复。[第 23 阶段验证记录](docs/validation/stage-23-handoff.md) · [配置伙伴技能](#配置伙伴技能) · [交付到 Git 分支](#交付到-git-分支) · [订阅新闻日报](#订阅新闻日报)
+**Windows 开发预览。** [下载 v0.1.0-dev.1](https://github.com/orange11-forever/Astrisle/releases/tag/v0.1.0-dev.1) 可体验星海工作台、内置蓝发女仆和 Office 文档转换。当前源码还修复了返工后的下游等待、源稿交接和同路径重复登记问题。已发布的预览包不含这些修复。[第 23.5 阶段真实模型复验](docs/validation/2026-12-19-stage23-5-deepseek.md) · [配置伙伴技能](#配置伙伴技能) · [交付到 Git 分支](#交付到-git-分支) · [订阅新闻日报](#订阅新闻日报)
 
 第二至第五阶段已由 [PR #2：任务续跑、运行时保护与星岛角色配置](https://github.com/orange11-forever/Astrisle/pull/2) 合并。第六、七阶段已由 [PR #3：Windows 进程监督、岛屿散步与验收庆祝](https://github.com/orange11-forever/Astrisle/pull/3) 合并。自由视角和角色休闲见[第八阶段](docs/development/stage-8.md)，模型实测与角色导入见[第九阶段](docs/development/stage-9.md)，Windows 原项目写回与恢复见[第十阶段](docs/development/stage-10.md)。
 
@@ -105,6 +105,10 @@ pnpm.cmd dev
 **审阅和返工。** 在“成果与验收”展开一份成果的“版本历史”，选择“对比版本”查看增删行。需要调整时，在可返工的当前版本上填写要求。对已有关联源稿的成品，可直接回到源稿提出修改，再检查新版对应的独立复核记录。
 
 复核伙伴退回初稿后，原作者需要重新发布被退回的文件，普通返工还可以补交遗漏文件。排队中的下游任务会等待返工结果，已经用过旧稿的下游工作会在新副本中重新执行。查看新版时，可沿版本历史回到初稿，核对两次复核各自对应的版本。
+
+**文件归属与交接。** 计划可以把已知输出文件分给不同任务。源稿交给下游时，工作室会固定具体版本。下游沿用内容相同的已固定文件时，原作者和版本号不变。渲染者只需发布自己生成的成品。另一项任务尝试覆盖同一路径时，工作室会拦截冲突。
+
+如果旧委托中同一路径已有多份当前成果，仍可查看各个版本。工作室会阻止验收或返工该路径以及导出整个项目，其他无冲突成果仍可单独验收。升级后会为符合条件、尚未开始的旧任务补齐源稿依赖，已执行过的任务保留原记录。
 
 **生成交付文件。** 预览 `.md` 或 `.markdown` 成果，选择“生成 Word”或“生成 PPTX”。演示稿用 `##` 标题分隔幻灯片。同样地，预览 `.csv` 或 `.tsv` 后可选择“生成 XLSX”。保存窗口使用你刚选定的那一版，可直接从历史版本出一份副本。
 
@@ -215,7 +219,7 @@ Windows 文件写回的并发、崩溃与恢复验收见[第十阶段](docs/deve
 
 运行时集成测试使用本地脚本化 HTTP 模型替身，文件和数据库操作是真实的。这类测试验证协议与状态转换，不能替代真实模型能力验收。
 
-真实模型验收用 `pnpm.cmd acceptance --list` 查看内置场景，再按[配置步骤](docs/development/stage-9.md#使用)运行。密钥支持隐藏标准输入，结果保存在独立的 `.astrisle-acceptance/`。两期办公场景会逐一比较第一期五份原件的 SHA-256。另可用 `pnpm.cmd acceptance --scenario-file tests/acceptance/dual-input.json --key-stdin` 验证伙伴分别汇总订单和退款后计算净收入的流程。
+真实模型验收用 `pnpm.cmd acceptance --list` 查看内置场景，再按[配置步骤](docs/development/stage-9.md#使用)运行。密钥支持隐藏标准输入，结果保存在独立的 `.astrisle-acceptance/`。每期检查当前成果路径是否唯一。两期办公场景另行核对每份成品引用的上游版本，以及第一期五份原件的 SHA-256。用 `pnpm.cmd acceptance --scenario-file tests/acceptance/dual-input.json --key-stdin` 可验证伙伴分别汇总订单和退款后计算净收入的流程。
 
 2026-11-24 的 DeepSeek Flash 实测覆盖编程、连续委托、Office、联网调研、对话返工、写回恢复和公网日报。Windows 完全退出后的定时投递另有实机记录。[逐项结果与 Office 复核问题](docs/validation/2026-11-24-deepseek-flash.md)
 
