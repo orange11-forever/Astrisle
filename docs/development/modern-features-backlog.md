@@ -1,6 +1,6 @@
 # 后续现代化功能
 
-下一轮先验证伙伴能否自行交接、复核和返工，再用同一个 Windows 安装包逐项验收。开发顺序和通过条件见[第 23–25 阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md)，实测时复制[候选验收表](../validation/v01-candidate-template.md)。
+[第 23 阶段](../validation/stage-23-handoff.md)已补齐复核退回后的依赖重建、旧稿保留验证和四种桌面场景的成果对照。下一步在真实提供方上复核协作能力，再用同一个 Windows 安装包逐项验收。[第 23–25 阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [候选验收表](../validation/v01-candidate-template.md)
 
 2026-11-23 调整了开发顺序。第十七阶段先优化岛屿，并扩建温室、潮池外岛和花港制帆巷。天气与日报邮箱接在这次扩建之后。[三区扩建记录](stage-17.md) · [后续开发规划](../superpowers/plans/2026-11-23-development-roadmap.md)
 
