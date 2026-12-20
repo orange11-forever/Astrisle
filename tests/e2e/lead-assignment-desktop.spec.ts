@@ -166,6 +166,12 @@ function commissionDraft(page: Page) {
   return page.getByRole('dialog', { name: '新建委托' });
 }
 
+async function closeWorkPanel(page: Page, name: string) {
+  const panel = page.getByRole('complementary', { name, exact: true });
+  await panel.getByRole('button', { name: '收起工作面板', exact: true }).click();
+  await expect(panel).toBeHidden();
+}
+
 function currentPartner(page: Page, id: string) {
   return page
     .getByRole('region', { name: '当前伙伴名单' })
@@ -376,10 +382,7 @@ test('assigns distinct same-name partners from 3D and 2D and preserves verified 
     await page.getByLabel('API 密钥', { exact: true }).fill('isolated-test-token');
     await page.getByRole('button', { name: '保存设置' }).click();
     await expect(page.getByText('当前模型　assignment-fixture')).toBeVisible();
-    await page
-      .getByRole('complementary', { name: '工作室设置' })
-      .getByRole('button', { name: '收起工作面板', exact: true })
-      .click();
+    await closeWorkPanel(page, '工作室设置');
     expect(
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
     ).toBe(false);
@@ -430,6 +433,9 @@ test('assigns distinct same-name partners from 3D and 2D and preserves verified 
     expect(firstDelivery.commission.scope.allowProcess).toBe(true);
     expect(firstDelivery.commission.budget.maxSteps).toBe(34);
 
+    // Exercise the compact layout where the inspector overlays the view controls.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await closeWorkPanel(page, '输入与审批');
     await page.getByRole('button', { name: '2D 模式', exact: true }).click();
     draft = await openAssignment(page, currentPartner(page, first.id), first.id);
     await expect(draft.getByRole('button', { name: '提交委托' })).toBeDisabled();
