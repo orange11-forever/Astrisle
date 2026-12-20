@@ -7,6 +7,8 @@ import type { LifeEvent, LifeInput } from '../../packages/contracts/src/island-l
 import { RuntimeStore } from '../../packages/persistence/src/index';
 import { createLifeState } from '../../packages/domain/src/island-life';
 import { IslandLifeService } from '../../packages/runtime/src/island-life';
+import { IslandPresence } from '../../packages/runtime/src/island-presence';
+import { seedReview, reviewProject } from '../fixtures/review-project';
 
 const baseTime = Date.UTC(2026, 11, 20, 12);
 const dayMs = 24 * 60 * 60 * 1000;
@@ -65,6 +67,59 @@ function input(nowMs: number, visible = true): LifeInput {
 }
 
 describe('island life recovery', () => {
+  it('includes a draining call on first subscription after its task changed status', async () => {
+    const { root, store } = await fixture();
+    await seedReview(root);
+    const snapshot = store.get(reviewProject.commissionId);
+    snapshot.tasks[0].status = 'rework_required';
+    snapshot.commission.status = 'active';
+    store.save(snapshot);
+    const running = new Map([
+      [
+        'mori',
+        {
+          commissionId: reviewProject.commissionId,
+          taskId: reviewProject.authorId,
+          controller: new AbortController(),
+          promise: Promise.resolve(),
+        },
+      ],
+    ]);
+    const islands = new IslandPresence(store, running);
+    cleanups.push(() => islands.close());
+    const view = islands.set('island-a', 'clear', {
+      visible: true,
+      rosterIds: ['mori', 'luma'],
+      generation: 'initial',
+    });
+    expect(view.occupancy[0]).toEqual({ partnerId: 'mori', state: 'busy_elsewhere' });
+    expect(view.activities.flatMap((a) => a.partnerIds)).not.toContain('mori');
+    running.clear();
+    islands.observe(snapshot);
+    expect(islands.get('island-a').occupancy[0].state).toBe('idle');
+  });
+
+  it('continues scheduling in memory when a valid JSON checkpoint has invalid relationship data', async () => {
+    const { root, store } = await fixture();
+    store.islandLife!.save(createLifeState('island-a'), []);
+    const db = new DatabaseSync(join(root, 'astrisle.sqlite'));
+    try {
+      db.exec("UPDATE island_life SET data=json_set(data,'$.relationships',json('true'))");
+    } finally {
+      db.close();
+    }
+    const service = new IslandLifeService(store);
+    cleanups.push(() => service.close());
+    const first = service.reconcile({
+      ...input(baseTime),
+      positions: { mori: [1.5, -7.1], luma: [-2.6, -6.55] },
+    });
+    expect(first.degraded).toBe(true);
+    const tea = first.activities.find((a) => a.partnerIds.length === 2)!;
+    const next = service.reconcile(input(tea.endsAtMs));
+    expect(next.memories.map((e) => e.kind)).toEqual(['first_tea']);
+    expect(service.nextAtMs).toBeGreaterThan(tea.endsAtMs);
+  });
   it('deduplicates unordered participant pairs, keeps 30 recent memories and expires them after 30 days', async () => {
     const { root, store, close } = await fixture();
     const life = store.islandLife!;

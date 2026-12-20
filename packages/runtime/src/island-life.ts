@@ -27,6 +27,7 @@ interface LifeSession {
 interface AcceptedDelivery {
   workspaceId: string;
   commissionId: string;
+  revision: number;
   partnerIds: string[];
   nowMs: number;
 }
@@ -184,7 +185,19 @@ export class IslandLifeService {
     );
     for (const delivery of deliveries) this.applyDelivery(session, delivery);
     const previous = session.state;
-    const result = advanceLife(previous, input);
+    let result: ReturnType<typeof advanceLife>;
+    try {
+      result = advanceLife(previous, input);
+    } catch {
+      // A damaged optional checkpoint must not prevent future activity timers or work.
+      this.degraded = true;
+      const fresh = createLifeState(input.workspaceId);
+      fresh.revision = previous.revision;
+      fresh.nextSequence = previous.nextSequence;
+      fresh.memoryEpoch = previous.memoryEpoch;
+      fresh.lastEffectiveMs = previous.lastEffectiveMs;
+      result = advanceLife(fresh, input);
+    }
     session.state = result.state;
     this.append(session, result.events, input.nowMs);
     if (
@@ -209,8 +222,15 @@ export class IslandLifeService {
     commissionId: string,
     partnerIds: readonly string[],
     nowMs: number,
+    revision = 1,
   ): void {
-    const delivery = { workspaceId, commissionId, partnerIds: [...new Set(partnerIds)], nowMs };
+    const delivery = {
+      workspaceId,
+      commissionId,
+      revision,
+      partnerIds: [...new Set(partnerIds)],
+      nowMs,
+    };
     const session = this.sessions.get(workspaceId);
     if (session) this.applyDelivery(session, delivery);
     else {
@@ -232,6 +252,7 @@ export class IslandLifeService {
             JSON.stringify([
               delivery.workspaceId,
               delivery.commissionId,
+              delivery.revision,
               islandLifePairKey(partnerIds),
             ]),
           )

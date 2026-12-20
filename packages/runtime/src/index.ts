@@ -1442,7 +1442,12 @@ class Runtime implements RuntimeService {
       }
     });
   }
-  private launch(key: string, id: string, run: (signal: AbortSignal) => Promise<void>): void {
+  private launch(
+    key: string,
+    id: string,
+    run: (signal: AbortSignal) => Promise<void>,
+    taskId?: string,
+  ): void {
     const controller = new AbortController();
     const promise = run(controller.signal)
       .catch((e) => {
@@ -1472,6 +1477,7 @@ class Runtime implements RuntimeService {
       });
     this.running.set(key, {
       commissionId: id,
+      taskId,
       controller,
       promise,
     });
@@ -1496,50 +1502,55 @@ class Runtime implements RuntimeService {
         taskId,
       },
     );
-    this.launch(agentId, id, async (signal) => {
-      try {
-        await this.runTask(id, taskId, signal);
-        if (this.store.get(id).tasks.find((t) => t.id === taskId)?.status === 'running')
+    this.launch(
+      agentId,
+      id,
+      async (signal) => {
+        try {
+          await this.runTask(id, taskId, signal);
+          if (this.store.get(id).tasks.find((t) => t.id === taskId)?.status === 'running')
+            this.change(
+              id,
+              'task_waiting',
+              'Task paused at a model-turn boundary',
+              (s) => {
+                const t = s.tasks.find((t) => t.id === taskId)!;
+                t.status = 'queued';
+                waitForTaskRequests(s, t);
+              },
+              { taskId },
+            );
+        } catch (e) {
+          const failed = this.store.get(id).tasks.find((t) => t.id === taskId);
+          if (e instanceof OutcomeUnknownError && failed?.error === 'outcome_unknown') return;
+          // An upstream rejection can supersede a consumer while its model is responding.
+          // Preserve the old call receipt without pausing the replacement or reviving the old task.
+          if (failed?.status === 'rework_required' && !(e instanceof OutcomeUnknownError)) return;
           this.change(
             id,
-            'task_waiting',
-            'Task paused at a model-turn boundary',
+            signal.aborted ? 'task_stopped' : 'task_failed',
+            signal.aborted ? 'Active call stopped' : this.safeError(e),
             (s) => {
               const t = s.tasks.find((t) => t.id === taskId)!;
-              t.status = 'queued';
-              waitForTaskRequests(s, t);
+              t.status = signal.aborted
+                ? s.commission.status === 'cancelling'
+                  ? 'cancelled'
+                  : 'queued'
+                : 'failed';
+              t.error = this.safeError(e);
+              t.step = signal.aborted ? 'Stopped' : 'Execution failed';
+              if (signal.aborted) waitForTaskRequests(s, t);
+              if (!signal.aborted) {
+                s.commission.status = 'paused';
+                s.commission.summary = 'A task failed; inspect evidence before resuming';
+              }
             },
             { taskId },
           );
-      } catch (e) {
-        const failed = this.store.get(id).tasks.find((t) => t.id === taskId);
-        if (e instanceof OutcomeUnknownError && failed?.error === 'outcome_unknown') return;
-        // An upstream rejection can supersede a consumer while its model is responding.
-        // Preserve the old call receipt without pausing the replacement or reviving the old task.
-        if (failed?.status === 'rework_required' && !(e instanceof OutcomeUnknownError)) return;
-        this.change(
-          id,
-          signal.aborted ? 'task_stopped' : 'task_failed',
-          signal.aborted ? 'Active call stopped' : this.safeError(e),
-          (s) => {
-            const t = s.tasks.find((t) => t.id === taskId)!;
-            t.status = signal.aborted
-              ? s.commission.status === 'cancelling'
-                ? 'cancelled'
-                : 'queued'
-              : 'failed';
-            t.error = this.safeError(e);
-            t.step = signal.aborted ? 'Stopped' : 'Execution failed';
-            if (signal.aborted) waitForTaskRequests(s, t);
-            if (!signal.aborted) {
-              s.commission.status = 'paused';
-              s.commission.summary = 'A task failed; inspect evidence before resuming';
-            }
-          },
-          { taskId },
-        );
-      }
-    });
+        }
+      },
+      taskId,
+    );
   }
   private async runTask(id: string, taskId: string, signal: AbortSignal): Promise<void> {
     const initial = this.store.get(id),

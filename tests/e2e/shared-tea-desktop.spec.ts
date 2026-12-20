@@ -312,6 +312,14 @@ test('tea is interrupted by real work without moving the second partner or dupli
         );
         await expect(worker).toHaveAttribute('data-tea-held', 'false');
       }
+      const rendered = await page.locator('.scene-label[data-character-id]').evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { characterId, lifeSeat, lifeActivityId, sceneTarget, homeTarget, teaHeld } = (
+            node as HTMLElement
+          ).dataset;
+          return { characterId, lifeSeat, lifeActivityId, sceneTarget, homeTarget, teaHeld };
+        }),
+      );
       provider.release();
       await expect
         .poll(async () => (await snapshot()).commission.status, { timeout: 30000 })
@@ -329,7 +337,12 @@ test('tea is interrupted by real work without moving the second partner or dupli
       });
       const memories = (await view(workspace.id)).memories;
       expect(memories.map((entry) => entry.kind)).toEqual(['joint_delivery_accepted']);
-      observations.push({ moment, before, working, remaining, observed });
+      if (moment === 'baseline') {
+        await expect(page.getByRole('region', { name: '最近活动' })).toContainText(
+          '共同交付的成果已验收',
+        );
+      }
+      observations.push({ moment, before, working, remaining, rendered, observed });
     }
     expect(provider.modelCalls()).toBe(4 * modes.length);
     await writeFile(

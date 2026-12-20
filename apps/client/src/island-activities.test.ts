@@ -14,6 +14,7 @@ import {
   advanceLeisure,
   createLeisure,
   releaseLeisure,
+  participantPhase,
   swingAngle,
   teaAction,
 } from './island-activities';
@@ -170,6 +171,13 @@ describe('island leisure projection', () => {
       expect(a.state.blend).toBe(0);
     },
   );
+
+  it('shows only the first arrival waiting while the guest is still walking', () => {
+    const tea = activity('tea', { mori: 'tea-chair', luma: 'tea-guest' }, 'waiting');
+    tea.arrivalMs = { mori: 1000, luma: 5000 };
+    expect(participantPhase(tea, 'mori')).toBe('waiting');
+    expect(participantPhase(tea, 'luma')).toBe('approaching');
+  });
 
   it('keeps assigned activities for reduced motion, unsupported models and paused frames', () => {
     const a = actor();

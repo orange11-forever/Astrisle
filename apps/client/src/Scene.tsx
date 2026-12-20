@@ -510,7 +510,7 @@ function Avatar({
     carrying: false,
     time: 0,
   });
-  const assignedActivity = !actualWork && !workingElsewhere ? lifeActivity : undefined;
+  const assignedActivity = !preview && !actualWork && !workingElsewhere ? lifeActivity : undefined;
   const justResumed = useRef(true);
   useEffect(() => {
     if (!activity) justResumed.current = true;
@@ -537,9 +537,11 @@ function Avatar({
     const capable = motion.current.leisureCapable ?? false;
     const walkPoint = walk ? lifeWalkTarget(walk.placeId) : undefined;
     const goal = () =>
-      (leisure.facility ? FACILITIES[leisure.facility].approach : undefined) ??
-      walkPoint ??
-      (!actualWork && !intent && !workingElsewhere && !task ? state.position : target);
+      preview
+        ? home
+        : ((leisure.facility ? FACILITIES[leisure.facility].approach : undefined) ??
+          walkPoint ??
+          (!actualWork && !intent && !workingElsewhere && !task ? state.position : target));
     // A visible software-rendered window can deliver just one frame per second.
     // Catch up in small physical steps, excluding time spent hidden or between assignments.
     const maxStep = assignedActivity && activity && !justResumed.current ? 1.5 : 0.25;
@@ -732,9 +734,11 @@ function Avatar({
               ? leisure.kind === 'tend'
                 ? '照看幼苗'
                 : leisure.kind === 'tea'
-                  ? leisure.phase === 'waiting'
-                    ? '等候茶伴'
-                    : '喝茶'
+                  ? leisure.phase === 'approaching'
+                    ? '前往茶席'
+                    : leisure.phase === 'waiting'
+                      ? '等候茶伴'
+                      : '喝茶'
                   : leisure.kind === 'swing'
                     ? '荡秋千'
                     : leisure.kind === 'shelter'
@@ -908,7 +912,7 @@ const World = memo(function World({
         <directionalLight position={[x + 4, 3, z + 1]} intensity={0.7} color="#d2e9ff" />
         <CameraRig reset={reset} fixed={fixed} focusHome={home} reduced={reduced} />
         <Avatar
-          key={profile.id}
+          key={`portrait-${profile.id}`}
           profile={profile}
           life={life}
           home={home}

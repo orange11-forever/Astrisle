@@ -106,7 +106,7 @@ test('idle companions move with real inferred bones and return to work without t
 test('reduced motion preserves the current life reservation and keeps characters still and completed work offers a replayable bounded celebration', async ({
   page,
 }) => {
-  await page.clock.install({ time: new Date(2026, 11, 20, 13) });
+  await page.clock.setFixedTime(new Date(2026, 11, 20, 13));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await seedIslandLife(page, [...humanoidGlb()]);
   const fiber = page.waitForResponse((response) =>
@@ -120,6 +120,8 @@ test('reduced motion preserves the current life reservation and keeps characters
   const mori = page.locator('[data-character-id="mori"]');
   await expect(mori).toHaveAttribute('data-life-seat', /tea-chair|tea-guest/);
   await expect(mori).toHaveAttribute('data-activity-stage', 'enjoying');
+  await expect(mori).toHaveAttribute('data-life-phase', 'approaching');
+  await expect(mori).toContainText('前往茶席');
   const reservation = await mori.getAttribute('data-life-activity-id');
   const initial = (await sceneState(page, undefined, fiberUrl))!;
   await page.waitForTimeout(400);

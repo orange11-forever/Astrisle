@@ -79,6 +79,16 @@ export function lifeFacility(
   return facility && Object.hasOwn(FACILITIES, facility) ? (facility as FacilityId) : undefined;
 }
 
+/** Only the first arrival waits. Its companion can still be en route. */
+export function participantPhase(activity: LifeActivity, id: string) {
+  if (
+    activity.phase === 'waiting' &&
+    activity.arrivalMs[id] > Math.min(...Object.values(activity.arrivalMs))
+  )
+    return 'approaching';
+  return activity.phase;
+}
+
 /** Animate the contact assigned by the life view. This module never selects or advances an activity. */
 export function advanceLeisure(
   state: LeisureState,
@@ -98,7 +108,7 @@ export function advanceLeisure(
   const dt = Number.isFinite(delta) && options.active ? Math.min(0.05, Math.max(0, delta)) : 0;
   if (state.reservedSeat !== seat) releaseSeat(state, reservations);
   state.activityId = activity?.id;
-  state.phase = activity?.phase;
+  state.phase = activity && participantPhase(activity, state.id);
   state.reservedSeat = seat;
   if (seat) reservations.set(seat, state.id);
 

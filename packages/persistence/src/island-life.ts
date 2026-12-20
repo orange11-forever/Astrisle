@@ -13,8 +13,16 @@ export interface LifeWatermark {
 
 function isPairKey(key: string): boolean {
   const ids: unknown = JSON.parse(key);
-  return Array.isArray(ids) && ids.length === 2 && ids.every((id) => typeof id === 'string');
+  return (
+    Array.isArray(ids) &&
+    ids.length === 2 &&
+    ids[0] !== ids[1] &&
+    ids.every((id) => typeof id === 'string' && id !== 'user')
+  );
 }
+
+const isMap = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
+const lifeKinds = new Set(['walk', 'sit', 'swing', 'shelter', 'tea', 'tend']);
 
 export function belongsToRoster(ids: readonly string[], roster: ReadonlySet<string>): boolean {
   return ids.every((id) => roster.has(id));
@@ -84,6 +92,7 @@ export function acceptLifeEvents(
         event.kind,
       ) ||
       !Number.isSafeInteger(event.occurredAt) ||
+      !Number.isFinite(new Date(event.occurredAt).getTime()) ||
       event.occurredAt < at ||
       seen.has(event.eventId) ||
       (event.occurredAt === at && ids.has(event.eventId))
@@ -204,25 +213,31 @@ export class LifeStore {
       !Number.isSafeInteger(state.nextSequence) ||
       !Array.isArray(state.appointments) ||
       !Array.isArray(state.appointmentPairs) ||
-      !state.preferences ||
-      !state.relationships ||
+      !isMap(state.preferences) ||
+      !isMap(state.relationships) ||
       !Number.isSafeInteger(watermark.at) ||
       !Array.isArray(watermark.ids) ||
       !watermark.ids.every((id) => typeof id === 'string') ||
       !Object.values(state.preferences).every(
         (preference) =>
-          preference &&
+          isMap(preference) &&
           Array.isArray(preference.recent) &&
-          preference.interests &&
-          typeof preference.interests === 'object',
+          preference.recent.every((kind) => lifeKinds.has(kind)) &&
+          isMap(preference.interests) &&
+          Object.entries(preference.interests).every(
+            ([kind, weight]) => lifeKinds.has(kind) && Number.isFinite(weight) && weight >= 0,
+          ),
       ) ||
-      !Object.keys(state.relationships).every((key) => isPairKey(key)) ||
+      !Object.entries(state.relationships).every(
+        ([key, count]) => isPairKey(key) && Number.isSafeInteger(count) && count >= 0,
+      ) ||
       !state.appointmentPairs.every((key) => isPairKey(key)) ||
       !state.appointments.every(
         (entry) =>
           entry &&
+          typeof entry.id === 'string' &&
           Array.isArray(entry.partnerIds) &&
-          entry.partnerIds.every((id) => typeof id === 'string') &&
+          isPairKey(islandLifePairKey(entry.partnerIds)) &&
           typeof entry.localDay === 'string' &&
           Number.isFinite(entry.dueAtMs),
       )

@@ -46,12 +46,19 @@ export class IslandPresence {
   private capture(snapshot: ProjectSnapshot) {
     const id = snapshot.commission.id;
     const next = projectPresence(snapshot);
-    // A tool or model call may still be unwinding after the task status changed.
-    for (const entry of this.work.get(id)?.partners ?? []) {
-      if (!isWorking(entry) || this.running.get(entry.partnerId)?.commissionId !== id) continue;
-      const current = next.findIndex((p) => p.partnerId === entry.partnerId);
+    // A superseded task may still own a model call when the first view connects.
+    for (const [partnerId, run] of this.running) {
+      if (run.commissionId !== id || !run.taskId) continue;
+      const task = snapshot.tasks.find((t) => t.id === run.taskId);
+      const entry: PartnerPresence = {
+        partnerId,
+        commissionId: id,
+        taskId: run.taskId,
+        state: task?.kind === 'review' ? 'reviewing' : 'working',
+      };
+      const current = next.findIndex((p) => p.partnerId === partnerId);
       if (current < 0) next.push(entry);
-      else if (!isWorking(next[current])) next[current] = entry;
+      else next[current] = entry;
     }
     if (next.length) this.work.set(id, { workspaceId: snapshot.workspace.id, partners: next });
     else this.work.delete(id);
@@ -105,8 +112,8 @@ export class IslandPresence {
       ),
     ];
     if (ids.length < 2) return;
-    const { workspaceId, id, updatedAt } = s.commission;
-    this.life.recordDelivery(workspaceId, id, ids, Date.parse(updatedAt));
+    const { workspaceId, id, updatedAt, revision } = s.commission;
+    this.life.recordDelivery(workspaceId, id, ids, Date.parse(updatedAt), revision);
     if (this.session?.workspaceId === workspaceId) this.reconcile();
   }
 
@@ -114,8 +121,9 @@ export class IslandPresence {
     if (!this.store.workspaces().some((w) => w.id === workspaceId))
       throw new Error('Island not found');
     if (!this.initialized) {
+      const occupied = new Set([...this.running.values()].map((r) => r.commissionId));
       for (const c of this.store.commissions())
-        if (!['accepted', 'cancelled', 'failed'].includes(c.status))
+        if (occupied.has(c.id) || !['accepted', 'cancelled', 'failed'].includes(c.status))
           this.capture(this.store.get(c.id));
       this.initialized = true;
     }

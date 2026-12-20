@@ -1,5 +1,6 @@
 import type { LifeView } from '@astrisle/contracts';
 import { Clock3 } from 'lucide-react';
+import { participantPhase } from '../island-activities';
 
 const labels = {
   walk: '沿岛散步',
@@ -44,12 +45,11 @@ export function islandActivityLabel(
   const partner = activity?.partnerIds.find((p) => p !== id);
   const reminder = state === 'waiting' ? '等你确认' : state === 'queued' ? '任务排队中' : '';
   if (!activity) return reminder;
+  const phase = participantPhase(activity, id);
   const description =
-    activity.phase === 'waiting' &&
-    partner &&
-    activity.arrivalMs[id] <= Math.min(...Object.values(activity.arrivalMs))
+    phase === 'waiting' && partner
       ? `在茶席等${name(partner)}`
-      : activity.phase !== 'active' && activity.kind !== 'walk'
+      : phase !== 'active' && activity.kind !== 'walk'
         ? `前往${destinations[activity.kind]}`
         : partner && activity.kind === 'tea'
           ? `与${name(partner)}喝茶中`
