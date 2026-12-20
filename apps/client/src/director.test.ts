@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { directScene, emptyDirector, placeSceneActors, resolveStation } from './director';
-import type { ProjectSnapshot, Task } from '@astrisle/contracts';
+import {
+  directScene,
+  emptyDirector,
+  placeLifeActors,
+  placeSceneActors,
+  resolveStation,
+} from './director';
+import type { LifeActivity, ProjectSnapshot, Task } from '@astrisle/contracts';
 import { findIslandRoute, getIslandCharacterHomes, STATION_POINTS } from './island-motion';
 const now = Date.now();
 function snapshot(id = 'c'): ProjectSnapshot {
@@ -131,4 +137,32 @@ describe('shared island stations', () => {
     expect(stationary.get(ids[0])?.target).toEqual(STATION_POINTS.table);
     expect(stationary.get(ids[1])?.target).toEqual(homes.get(ids[1]));
   });
+});
+
+it('projects only the runtime activity of locally available partners', () => {
+  const activity: LifeActivity = {
+    id: 'tea',
+    kind: 'tea',
+    phase: 'active',
+    partnerIds: ['mori', 'luma', 'user'],
+    seats: { mori: 'tea-chair', luma: 'tea-guest' },
+    placeId: 'tea-chair',
+    arrivalMs: {},
+    startedAtMs: 0,
+    activeAtMs: 0,
+    endsAtMs: 18_000,
+  };
+  const placements = placeLifeActors({
+    workspaceId: 'island',
+    revision: 1,
+    activities: [activity],
+    memories: [],
+    occupancy: [
+      { partnerId: 'mori', state: 'busy_elsewhere' },
+      { partnerId: 'luma', state: 'waiting' },
+    ],
+  });
+  expect(placements.get('mori')?.activity).toBeUndefined();
+  expect(placements.get('luma')?.activity?.id).toBe('tea');
+  expect(placements.has('user')).toBe(false);
 });

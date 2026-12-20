@@ -38,6 +38,8 @@ import { resolveEscAction } from './hooks/overlay-shortcuts';
 import { useStudioAtmosphere } from './hooks/useStudioAtmosphere';
 import { useStudioPreferences } from './hooks/useStudioPreferences';
 import { useCommissionDraft } from './hooks/useCommissionDraft';
+import { useIslandLife } from './hooks/useIslandLife';
+import { islandActivityLabel, RecentIslandLife } from './components/IslandActivity';
 import { partnerLabel } from './partner-label';
 import { PartnerDetails } from './components/PartnerDetails';
 import { Empty, Modal, Status, isDistrict, panelTitles } from './components/StudioPrimitives';
@@ -393,6 +395,13 @@ export function App() {
           .map((p) => p.agentId),
       ),
     [bootstrap?.runningPartners, workspaceId],
+  );
+  const lifeView = useIslandLife(
+    overview ? '' : workspaceId || (host ? '' : 'preview'),
+    prefs.weatherMode,
+    characters,
+    snapshot,
+    workingElsewhere,
   );
   const currentPartners = useMemo(
     () =>
@@ -766,6 +775,7 @@ export function App() {
               dailyNewsAvailable={dailyNewsAvailable}
               onPartner={openPartner}
               workingElsewhere={workingElsewhere}
+              lifeView={lifeView}
               reduced={reduced}
               reset={reset}
               fixed={fixed}
@@ -789,6 +799,7 @@ export function App() {
             islandThemeOverrides={prefs.islandThemeOverrides}
             snapshot={snapshot}
             currentPartners={currentPartners}
+            lifeView={lifeView}
             commissionPartners={commissionPartners}
             openRequestsCount={openRequests.length}
             artifactFamilyCount={artifactFamilies.length}
@@ -901,6 +912,13 @@ export function App() {
                 <PartnerDetails
                   key={partner.id}
                   name={partnerLabel(partner.id, currentPartners)}
+                  currentActivity={islandActivityLabel(lifeView, partner.id, characterName)}
+                  activityId={
+                    lifeView?.activities.find((a) => a.partnerIds.includes(partner.id))?.id
+                  }
+                  recent={
+                    <RecentIslandLife view={lifeView} partnerId={partner.id} name={characterName} />
+                  }
                   workingElsewhere={
                     currentPartners.find((p) => p.id === partner.id)?.workingElsewhere
                   }

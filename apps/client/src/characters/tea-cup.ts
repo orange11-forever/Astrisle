@@ -63,3 +63,10 @@ export function disposeTeaCup(cup: THREE.Group) {
   });
   materials.forEach((material) => material.dispose());
 }
+
+/** Rest the same porcelain cup on its saucer, oriented toward its own chair. */
+export function restTeaCup(cup: THREE.Group, yaw: number) {
+  cup.position.set(0, 0.852, 0);
+  cup.rotation.set(0, yaw, 0);
+  cup.visible = true;
+}

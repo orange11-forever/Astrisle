@@ -9,7 +9,8 @@ import {
   Newspaper,
   Plus,
 } from 'lucide-react';
-import type { Bootstrap, ProjectSnapshot, Workspace } from '@astrisle/contracts';
+import type { Bootstrap, ProjectSnapshot, Workspace, LifeView } from '@astrisle/contracts';
+import { islandActivityLabel, RecentIslandLife } from './IslandActivity';
 import type { Panel } from '../Scene';
 import { islandAppearance, type IslandThemeId } from '../islands';
 import { partnerLabel } from '../partner-label';
@@ -25,6 +26,7 @@ export function FlatWorkbench({
   islandThemeOverrides,
   snapshot,
   currentPartners,
+  lifeView,
   commissionPartners,
   openRequestsCount,
   artifactFamilyCount,
@@ -48,6 +50,7 @@ export function FlatWorkbench({
   islandThemeOverrides: ReadonlyMap<string, IslandThemeId>;
   snapshot?: ProjectSnapshot;
   currentPartners: readonly { id: string; name: string; workingElsewhere?: boolean }[];
+  lifeView?: LifeView;
   commissionPartners: ProjectSnapshot['agents'];
   openRequestsCount: number;
   artifactFamilyCount: number;
@@ -209,11 +212,20 @@ export function FlatWorkbench({
                   <div className="flat-partner-list">
                     {currentPartners.map((partner) => {
                       const name = partnerLabel(partner.id, currentPartners);
+                      const activity = lifeView?.activities.find((a) =>
+                        a.partnerIds.includes(partner.id),
+                      );
+                      const description = islandActivityLabel(lifeView, partner.id, characterName);
                       const activeTask = snapshot?.tasks.find(
                         (task) => task.agentId === partner.id && task.status === 'running',
                       );
                       return (
-                        <div key={partner.id} data-partner-id={partner.id}>
+                        <div
+                          key={partner.id}
+                          data-partner-id={partner.id}
+                          data-life-activity-id={activity?.id}
+                          data-life-seat={activity?.seats[partner.id]}
+                        >
                           <button
                             className="flat-partner-row flat-partner-picker"
                             type="button"
@@ -232,7 +244,9 @@ export function FlatWorkbench({
                                 {partner.workingElsewhere ? (
                                   <small>在其他岛工作</small>
                                 ) : (
-                                  activeTask && <small>{activeTask.title}</small>
+                                  (description || activeTask) && (
+                                    <small>{description || activeTask?.title}</small>
+                                  )
                                 )}
                               </span>
                             </span>
@@ -243,6 +257,7 @@ export function FlatWorkbench({
                     })}
                   </div>
                 </section>
+                <RecentIslandLife view={lifeView} name={characterName} />
                 {snapshot && (
                   <section className="flat-section-card" aria-label="委托伙伴状态">
                     <div className="flat-section-head">

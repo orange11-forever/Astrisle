@@ -1,13 +1,20 @@
 import type { Page } from '@playwright/test';
-import type { CharacterProfile, ProjectEvent, TaskKind } from '@astrisle/contracts';
+import type {
+  CharacterProfile,
+  LifeActivity,
+  LifeView,
+  ProjectEvent,
+  TaskKind,
+} from '@astrisle/contracts';
 
 export async function seedIslandLife(
   page: Page,
   model?: number[],
   partners: CharacterProfile[] = [],
+  controlledLife = false,
 ) {
-  const fixture = { bytes: model, partners };
-  await page.addInitScript(({ bytes, partners }) => {
+  const fixture = { bytes: model, partners, controlledLife };
+  await page.addInitScript(({ bytes, partners, controlledLife }) => {
     const workspace = {
       id: 'life-island',
       name: '花园工作室',
@@ -73,7 +80,38 @@ export async function seedIslandLife(
       { id: 'user', displayName: '我' },
       ...partners,
     ];
+    // Controlled views isolate physical contact/posing in the scene tests.
+    // The ordinary fixture leaves life methods absent and exercises the production preview schedule.
+    const life: LifeView = {
+      workspaceId: workspace.id,
+      revision: 0,
+      activities: [],
+      occupancy: [],
+      memories: [],
+    };
+    const lifeListeners: ((view: LifeView) => void)[] = [];
+    const publishLife = () => {
+      life.revision++;
+      lifeListeners.forEach((listener) => listener(structuredClone(life)));
+    };
+    (window as any).setFixtureLife = (activities: LifeActivity[]) => {
+      life.activities = activities;
+      publishLife();
+    };
     window.astrisle = {
+      ...(controlledLife
+        ? {
+            getIslandLife: async () => structuredClone(life),
+            setIslandView: async () => structuredClone(life),
+            onIslandLife: (listener: (view: LifeView) => void) => {
+              lifeListeners.push(listener);
+              return () => {
+                const i = lifeListeners.indexOf(listener);
+                if (i >= 0) lifeListeners.splice(i, 1);
+              };
+            },
+          }
+        : {}),
       bootstrap: async () => ({
         workspaces: [workspace],
         commissions: [commission],
@@ -121,6 +159,30 @@ export async function seedIslandLife(
         updatedAt: commission.createdAt,
       });
       commission.status = 'active';
+      if (controlledLife) {
+        life.occupancy = [
+          {
+            partnerId: agentId,
+            state: kind === 'review' ? 'reviewing' : 'working',
+            commissionId: commission.id,
+            taskId: 'real-task',
+          },
+        ];
+        life.activities = life.activities.flatMap((activity) => {
+          if (!activity.partnerIds.includes(agentId)) return [activity];
+          const remaining = activity.partnerIds.filter((id) => id !== agentId);
+          if (!remaining.length) return [];
+          return [
+            {
+              ...activity,
+              placeId: activity.seats[remaining[0]!]!,
+              partnerIds: remaining,
+              seats: Object.fromEntries(remaining.map((id) => [id, activity.seats[id]!])),
+            },
+          ];
+        });
+        publishLife();
+      }
       snapshot.events.push({
         id: 'life-work-start',
         commissionId: commission.id,
@@ -134,6 +196,30 @@ export async function seedIslandLife(
       listeners.forEach((listener) => listener(structuredClone(snapshot)));
     };
   }, fixture);
+}
+
+export async function setFixtureLife(page: Page, activities: LifeActivity[]) {
+  await page.evaluate((value) => (window as any).setFixtureLife(value), activities);
+}
+
+export function fixtureActivity(
+  kind: LifeActivity['kind'],
+  seats: Record<string, string>,
+  phase: LifeActivity['phase'] = 'active',
+): LifeActivity {
+  const partnerIds = Object.keys(seats);
+  return {
+    id: `fixture-${kind}-${partnerIds.join('-')}`,
+    kind,
+    phase,
+    partnerIds,
+    placeId: Object.values(seats)[0]!,
+    seats,
+    arrivalMs: Object.fromEntries(partnerIds.map((id) => [id, 0])),
+    startedAtMs: 0,
+    activeAtMs: 0,
+    endsAtMs: 18_000,
+  };
 }
 
 /** A synthetic two-footed static mesh, free of private character assets. */

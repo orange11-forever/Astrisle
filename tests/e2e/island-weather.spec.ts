@@ -220,6 +220,12 @@ test('two idle partners shelter separately during rain, task dispatch releases o
     .poll(async () => (await inspectWeatherScene(page))?.weather?.shelterNeeded)
     .toBe(true);
 
+  for (const id of ['mori', 'luma'])
+    await expect(page.locator(`[data-character-id="${id}"]`)).toHaveAttribute(
+      'data-life-seat',
+      /glasshouse-aisle|glasshouse-porch|harbor-eave/,
+    );
+
   // Step fixed simulation time until both idle partners reach distinct shelters.
   const sheltered = (await inspectWeatherScene(page, 40, { shelteringCount: 2 }))!;
   const [mori, luma] = sheltered.actors;

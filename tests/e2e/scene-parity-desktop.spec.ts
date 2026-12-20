@@ -11,6 +11,7 @@ import { launchIsolatedElectron } from '../fixtures/electron';
 import { startMockProviderServer } from '../fixtures/mock-provider-server';
 import { sceneOutcome } from '../fixtures/scene-parity';
 import { makeSceneCharacter } from '../fixtures/scene-parity-character';
+import { setIslandForeground } from '../fixtures/island-window';
 
 const notes = [
   { author: 'Parity Author A', reviewer: 'mori', path: 'a.txt', content: 'First fixed result.\n' },
@@ -121,9 +122,6 @@ async function scriptedProvider(characters: CharacterProfile[]) {
 const partnerLabel = (page: Page, id: string) => page.locator(`[data-character-id="${id}"]`);
 
 async function configureScene(page: Page, mode: Mode, characters: CharacterProfile[]) {
-  // Automation windows stay hidden; emulate a focused renderer so scene leisure frames can run.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1280, height: 840 });
   await page.getByRole('button', { name: '工作室设置', exact: true }).click();
@@ -164,9 +162,19 @@ async function configureScene(page: Page, mode: Mode, characters: CharacterProfi
       expect(shelters.every(Boolean)).toBe(true);
       expect(new Set(shelters).size).toBe(notes.length);
     }
-    if (mode === 'reduced')
-      for (const { reviewer } of notes)
-        await expect(partnerLabel(page, reviewer)).toContainText('空闲');
+    if (mode === 'reduced') {
+      const view = await page.evaluate(async () => {
+        const api = window.astrisle!;
+        return api.getIslandLife((await api.bootstrap()).workspaces[0].id);
+      });
+      expect(view.activities.length).toBeGreaterThan(0);
+      for (const activity of view.activities)
+        for (const id of activity.partnerIds)
+          await expect(partnerLabel(page, id)).toHaveAttribute(
+            'data-life-activity-id',
+            activity.id,
+          );
+    }
   }
 }
 
@@ -188,6 +196,7 @@ async function runMode(dataRoot: string, mode: Mode) {
       .getByRole('complementary', { name: '工作室设置' })
       .getByRole('button', { name: '收起工作面板' })
       .click();
+    await setIslandForeground(app, page, true);
     await configureScene(page, mode, characters);
 
     await page.getByRole('button', { name: '新委托', exact: true }).click();
@@ -261,7 +270,7 @@ async function runMode(dataRoot: string, mode: Mode) {
       await expect(page.locator('.studio-canvas')).toHaveAttribute('data-weather-phase', 'rain');
       for (const { reviewer } of notes) {
         const label = partnerLabel(page, reviewer);
-        await expect(label).toContainText('工作中');
+        await expect(label).toContainText('复核中');
         await expect(label).not.toHaveAttribute('data-shelter-facility', /.+/);
       }
     }

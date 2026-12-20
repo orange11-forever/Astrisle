@@ -1,9 +1,16 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FACILITIES, SWING_PIVOT_HEIGHT, SWING_ROPE_LENGTH, TEA_TABLE } from './island-facilities';
-import { swingAngle, type LeisureWorld } from './island-activities';
+import {
+  FACILITIES,
+  SWING_PIVOT_HEIGHT,
+  SWING_ROPE_LENGTH,
+  TEA_TABLE,
+  type FacilityId,
+} from './island-facilities';
+import { createTeaCup, disposeTeaCup, restTeaCup } from './characters/tea-cup';
+import { chairPull, swingAngle, type LeisureWorld } from './island-activities';
 
 type V3 = [number, number, number];
 type Surface = { position: Float32Array; normal: Float32Array; color: Float32Array };
@@ -105,14 +112,6 @@ function teaSurface() {
   b.add(new THREE.SphereGeometry(0.022, 8, 6), brass, [0.05, 1.1, 0.03]);
   b.add(new THREE.TorusGeometry(0.087, 0.016, 6, 16), '#ceddc9', [-0.08, 0.99, 0.03]);
   b.add(new THREE.ConeGeometry(0.038, 0.16, 12), '#e1e8d6', [0.2, 1.0, 0.03], [0, 0, -0.95]);
-  for (const [x, z] of [
-    [-0.22, -0.2],
-    [0.22, -0.22],
-  ]) {
-    b.cylinder([x, 0.845, z], 0.095, 0.015, '#dce3ce');
-    b.cylinder([x, 0.89, z], 0.05, 0.075, '#e9ede1');
-    b.cylinder([x, 0.929, z], 0.041, 0.003, '#86643b');
-  }
   b.cylinder([-0.3, 0.84, 0.19], 0.11, 0.012, '#e4dbc1');
   for (let i = 0; i < 3; i++)
     b.add(new THREE.SphereGeometry(0.04, 8, 5).scale(1, 0.3, 1), '#cba977', [
@@ -153,7 +152,71 @@ function swingSeatSurface() {
   return b.finish();
 }
 
-export function IslandLeisure({ life }: { life: LeisureWorld }) {
+function TeaPlace({
+  seat,
+  surface,
+  life,
+}: {
+  seat: FacilityId;
+  surface: Surface;
+  life: LeisureWorld;
+}) {
+  const facility = FACILITIES[seat];
+  const chair = useRef<THREE.Group>(null);
+  const cup = useMemo(() => {
+    const prop = createTeaCup();
+    prop.name = `table-cup-${seat}`;
+    restTeaCup(prop, facility.yaw + Math.PI);
+    return prop;
+  }, [facility.yaw, seat]);
+  const retirement = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    clearTimeout(retirement.current);
+    return () => {
+      retirement.current = setTimeout(() => disposeTeaCup(cup), 0);
+    };
+  }, [cup]);
+  const dx = facility.position[0] - TEA_TABLE[0];
+  const dz = facility.position[1] - TEA_TABLE[1];
+  const distance = Math.hypot(dx, dz);
+  const x = TEA_TABLE[0] + (dx / distance) * 0.38;
+  const z = TEA_TABLE[1] + (dz / distance) * 0.38;
+  useFrame(() => {
+    const owner = life.reservations.get(seat);
+    const state = owner ? life.states.get(owner) : undefined;
+    cup.visible = ![...life.states.values()].some(
+      (other) => other.facility === seat && other.teaHeld,
+    );
+    const pull = chairPull(state);
+    if (chair.current)
+      chair.current.position.set(
+        facility.position[0] - Math.sin(facility.yaw) * pull,
+        0,
+        facility.position[1] - Math.cos(facility.yaw) * pull,
+      );
+  });
+  return (
+    <>
+      <group
+        ref={chair}
+        name={`facility-${seat}`}
+        position={[facility.position[0], 0, facility.position[1]]}
+        rotation={[0, facility.yaw, 0]}
+      >
+        <SurfaceMesh surface={surface} />
+      </group>
+      <group position={[x, 0, z]}>
+        <mesh name={`saucer-${seat}`} position={[0, 0.845, 0]}>
+          <cylinderGeometry args={[0.095, 0.095, 0.015, 16]} />
+          <meshStandardMaterial color="#dce3ce" roughness={0.4} />
+        </mesh>
+        <primitive object={cup} dispose={null} />
+      </group>
+    </>
+  );
+}
+
+export function IslandLeisure({ life, reduced }: { life: LeisureWorld; reduced: boolean }) {
   const bench = useMemo(() => seatSurface(1.8, '#849b8f'), []);
   const chair = useMemo(() => seatSurface(0.86, '#aab6a0'), []);
   const tea = useMemo(teaSurface, []);
@@ -163,10 +226,9 @@ export function IslandLeisure({ life }: { life: LeisureWorld }) {
   useFrame(() => {
     const id = life.reservations.get('garden-swing');
     if (pendulum.current)
-      pendulum.current.rotation.x = swingAngle(id ? life.states.get(id) : undefined);
+      pendulum.current.rotation.x = reduced ? 0 : swingAngle(id ? life.states.get(id) : undefined);
   });
   const b = FACILITIES['garden-bench'],
-    t = FACILITIES['tea-chair'],
     s = FACILITIES['garden-swing'];
   return (
     <group name="island-leisure">
@@ -177,13 +239,8 @@ export function IslandLeisure({ life }: { life: LeisureWorld }) {
       >
         <SurfaceMesh surface={bench} />
       </group>
-      <group
-        name="facility-tea-chair"
-        position={[t.position[0], 0, t.position[1]]}
-        rotation={[0, t.yaw, 0]}
-      >
-        <SurfaceMesh surface={chair} />
-      </group>
+      <TeaPlace seat="tea-chair" surface={chair} life={life} />
+      <TeaPlace seat="tea-guest" surface={chair} life={life} />
       <group position={[TEA_TABLE[0], 0, TEA_TABLE[1]]}>
         <SurfaceMesh surface={tea} name="garden-tea-table" />
       </group>

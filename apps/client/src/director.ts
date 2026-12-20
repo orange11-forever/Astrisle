@@ -1,4 +1,4 @@
-import type { CharacterId, ProjectSnapshot, Task } from '@astrisle/contracts';
+import type { CharacterId, LifeView, ProjectSnapshot, Task } from '@astrisle/contracts';
 import { STATION_POINTS, type GroundPoint } from './island-motion';
 
 export type MotionKind =
@@ -157,6 +157,27 @@ export function placeSceneActors(
       }
     }
     placements.set(id, { target, intent });
+  }
+  return placements;
+}
+
+/** The runtime knows about occupancy on every island, including unselected commissions. */
+export function placeLifeActors(view?: LifeView) {
+  const placements = new Map<
+    string,
+    {
+      presence?: LifeView['occupancy'][number];
+      activity?: LifeView['activities'][number];
+    }
+  >();
+  for (const presence of view?.occupancy ?? []) placements.set(presence.partnerId, { presence });
+  for (const activity of view?.activities ?? []) {
+    for (const id of activity.partnerIds) {
+      if (id === 'user') continue;
+      const presence = placements.get(id)?.presence;
+      if (presence && ['working', 'reviewing', 'busy_elsewhere'].includes(presence.state)) continue;
+      placements.set(id, { presence, activity });
+    }
   }
   return placements;
 }
