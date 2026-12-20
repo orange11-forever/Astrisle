@@ -21,6 +21,7 @@ import type {
 } from '@astrisle/contracts';
 import { ArtifactReview } from '../ArtifactReview';
 import { BudgetPanel } from '../BudgetPanel';
+import { partnerLabel } from '../partner-label';
 import { CommissionActivity } from '../CommissionActivity';
 import { GitDeliveryPanel } from '../GitDeliveryPanel';
 import { WritebackHistory } from '../WritebackHistory';
@@ -57,7 +58,19 @@ export const GoalPanel = memo(function GoalPanel({
       <div className="goal-summary">
         <Status value={snapshot.commission.status} />
         <h3>{snapshot.commission.title}</h3>
+        {snapshot.commission.leadAgentId && (
+          <p>负责人 · {characterName(snapshot.commission.leadAgentId)}</p>
+        )}
         <p>{snapshot.commission.goal}</p>
+        {snapshot.commission.leadAgentId &&
+          snapshot.commission.status === 'paused' &&
+          snapshot.events.some(
+            (e) => e.type === 'lead_output_missing' && e.message === snapshot.commission.summary,
+          ) && (
+            <p role="status" className="error-text">
+              {snapshot.commission.summary}
+            </p>
+          )}
         {totalCount > 0 && (
           <div className="goal-progress">
             <div className="goal-progress-meta">
@@ -329,6 +342,24 @@ export const RequestsPanel = memo(function RequestsPanel({
               </span>
               <h3>{r.title}</h3>
               <p className="preserve">{r.detail}</p>
+              {r.title === 'Review proposed plan' && snapshot.commission.leadAgentId && (
+                <section aria-label="点名分工">
+                  <h4>负责人 · {partnerLabel(snapshot.commission.leadAgentId, snapshot.agents)}</h4>
+                  <p className="quiet">按提交时选定的负责人分工，优先于目标中的文字指派。</p>
+                  <ul className="criteria">
+                    {snapshot.tasks
+                      .filter((task) => task.status !== 'cancelled')
+                      .map((task) => (
+                        <li key={task.id}>
+                          <span>
+                            {partnerLabel(task.agentId, snapshot.agents)} ·{' '}
+                            {taskKindLabel(task.kind)} · {task.title}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+              )}
               <label htmlFor={`answer-${r.id}`}>
                 {r.kind === 'approval' ? '授权说明（可选）' : '你的回复'}
               </label>

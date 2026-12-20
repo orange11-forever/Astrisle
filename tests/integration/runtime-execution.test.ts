@@ -756,6 +756,7 @@ it('starts a queued artifact rework after its author releases from another works
   const otherWorkspace = await runtime.createWorkspace({ name: 'Concurrent workspace' });
   const other = await runtime.submit({
     requestId: 'hold-author',
+    leadAgentId: 'mori',
     workspaceId: otherWorkspace.id,
     goal: 'Hold author in second workspace',
     criteria: ['Create a verified result from the second workspace'],
@@ -766,6 +767,9 @@ it('starts a queued artifact rework after its author releases from another works
   expect(other.ok).toBe(true);
   await otherAuthorStarted;
   try {
+    expect((await runtime.bootstrap()).runningPartners).toEqual([
+      { agentId: 'mori', workspaceId: otherWorkspace.id },
+    ]);
     expect(
       await runtime.requestArtifactRework({
         commissionId: id,

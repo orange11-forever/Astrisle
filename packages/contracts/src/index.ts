@@ -263,6 +263,8 @@ export const DEFAULT_CHARACTERS: readonly CharacterProfile[] = [
 export interface Bootstrap {
   workspaces: Workspace[];
   commissions: Commission[];
+  /** Only IDs are needed to indicate that a partner is working on another island. */
+  runningPartners?: { agentId: string; workspaceId: string }[];
   provider: ProviderSettings;
   capabilities: Capability[];
   version: string;

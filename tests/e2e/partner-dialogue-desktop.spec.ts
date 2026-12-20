@@ -131,9 +131,9 @@ test('desktop partners answer from current commission records and open the preci
       reviewProject.commissionId,
     );
     const nameplate = page.locator(`button.scene-label[data-character-id="${partner.id}"]`);
-    // The nameplate renders before the selected commission has supplied its participant list.
-    await expect(nameplate).toHaveAttribute('title', `与${partnerName}对话`);
+    await expect(nameplate).toHaveAttribute('title', `查看${partnerName}详情`);
     await nameplate.press('Enter');
+    await page.getByRole('button', { name: '询问当前工作', exact: true }).click();
     await expect(page.getByRole('heading', { name: `与${partnerName}对话` })).toBeVisible();
     await ask(page, partnerName, '这份委托中你做了什么？', '我负责起草项目说明。');
     await page.getByRole('button', { name: '起草项目说明', exact: true }).click();

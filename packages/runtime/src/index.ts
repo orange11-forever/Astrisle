@@ -366,9 +366,17 @@ class Runtime implements RuntimeService {
   async bootstrap(): Promise<Bootstrap> {
     const p = await this.options.getCredentials();
     this.rememberCredentials(p);
+    const capabilities = await this.options.executor.capabilities();
+    const commissions = this.store.commissions();
+    const runningPartners = [...this.running].flatMap(([agentId, run]) => {
+      if (agentId.startsWith('plan:')) return [];
+      const commission = commissions.find((c) => c.id === run.commissionId);
+      return commission ? [{ agentId, workspaceId: commission.workspaceId }] : [];
+    });
     return {
       workspaces: this.store.workspaces(),
-      commissions: this.store.commissions(),
+      commissions,
+      runningPartners,
       provider: {
         kind: p?.kind ?? 'openai-compatible',
         baseUrl: p?.baseUrl ?? '',
@@ -376,7 +384,7 @@ class Runtime implements RuntimeService {
         hasApiKey: !!p?.apiKey,
         configured: !!p?.model && !!p.baseUrl,
       },
-      capabilities: await this.options.executor.capabilities(),
+      capabilities,
       version: '0.1.0-dev',
     };
   }
