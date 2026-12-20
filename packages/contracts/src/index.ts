@@ -1,6 +1,7 @@
 /** Shared public boundary. Never expose provider credentials to snapshots. */
 export { isSearchEndpoint, isSourceHostname } from './web-research';
 export { submitSchema, budgetSchema, identifier } from './submission';
+export * from './island-life';
 import type { DailyNewsSettings, DailyNewsMailbox, DailyNewsIssue } from './daily-news';
 export * from './daily-news';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from './git-delivery';
