@@ -5,6 +5,7 @@ const eventLabels: Record<string, string> = {
   commission_created: '已创建委托',
   plan_created: '任务计划已就绪',
   plan_rejected: '计划需要修正',
+  lead_output_missing: '负责人尚缺已复核的成果',
   provider_required: '等待配置模型',
   model_step: '已发起模型调用',
   task_started: '伙伴开始工作',

@@ -57,6 +57,7 @@ export function validatePlan(
   value: unknown,
   criteria: Criterion[],
   roster: readonly AgentIdentity[] = agents,
+  leadAgentId?: string,
 ): ModelTaskProposal[] {
   if (!Array.isArray(value) || value.length < 2 || value.length > 48)
     throw new Error('Plan must contain 2–48 tasks');
@@ -105,6 +106,14 @@ export function validatePlan(
     }
     ids.add(t.key);
   }
+  // Each task above already covers at least one valid criterion.
+  if (
+    leadAgentId !== undefined &&
+    !tasks.some((t) => t.agentId === leadAgentId && t.kind !== 'review')
+  )
+    throw new Error(
+      `The selected lead ${leadAgentId} must author a file for a criterion. Assign them a non-review task and a separate reviewer.`,
+    );
   const visiting = new Set<string>(),
     seen = new Set<string>();
   function visit(key: string) {
@@ -193,6 +202,38 @@ export function validatePlan(
     );
   return tasks;
 }
+
+/** Forwarding a pinned file does not transfer authorship or its review receipt. */
+export function hasLeadOutput(snapshot: ProjectSnapshot): boolean {
+  const { commission, agents, artifacts, tasks, evidence } = snapshot;
+  const lead = commission.leadAgentId;
+  if (lead === undefined) return true;
+  const partners = new Set(agents.filter((a) => a.id !== 'user').map((a) => a.id));
+  if (!partners.has(lead)) return false;
+  const byId = new Map(tasks.filter((t) => t.commissionId === commission.id).map((t) => [t.id, t]));
+  const reviewed = new Set<string>();
+  for (const entry of evidence) {
+    if (entry.kind !== 'review' || entry.status !== 'passed' || !entry.taskId) continue;
+    const reviewer = byId.get(entry.taskId);
+    if (reviewer?.kind === 'review' && reviewer.agentId !== lead && partners.has(reviewer.agentId))
+      for (const version of entry.artifactVersionIds) reviewed.add(version);
+  }
+  return artifacts.some((file) => {
+    if (
+      file.commissionId !== commission.id ||
+      file.validity !== 'current' ||
+      !reviewed.has(file.versionId)
+    )
+      return false;
+    const author = byId.get(file.taskId);
+    return (
+      author?.agentId === lead &&
+      author.kind !== 'review' &&
+      author.criterionIds.some((id) => commission.criteria.some((c) => c.id === id))
+    );
+  });
+}
+
 export function ready(task: Task, snapshot: ProjectSnapshot): boolean {
   return (
     ['queued', 'waiting_dependency'].includes(task.status) &&

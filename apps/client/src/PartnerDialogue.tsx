@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react';
-import { ArrowLeft, Compass, FileCheck2, FileText, Layers, Send } from 'lucide-react';
+import { ArrowLeft, Compass, FileCheck2, FileText, Layers, Plus, Send } from 'lucide-react';
 import type {
   HostAPI,
   PartnerDialogueRecord,
@@ -183,6 +183,31 @@ export function usePartnerDialogue(
   return { session, submit, setDraft };
 }
 
+function QuestionBubble({
+  question,
+  onCreateCommission,
+}: {
+  question: string;
+  onCreateCommission?: (question: string) => void;
+}) {
+  return (
+    <div className="dialogue-question">
+      <strong>你</strong>
+      <span>{question}</span>
+      <button
+        type="button"
+        className="dialogue-draft-button"
+        disabled={!onCreateCommission}
+        title={onCreateCommission ? '将这条问题填入委托草稿' : '该伙伴当前无法接收新委托'}
+        onClick={() => onCreateCommission?.(question)}
+      >
+        <Plus size={13} aria-hidden="true" />
+        转为委托
+      </button>
+    </div>
+  );
+}
+
 export function PartnerDialogue({
   target,
   name,
@@ -194,6 +219,7 @@ export function PartnerDialogue({
   onBack,
   onSettings,
   onReference,
+  onCreateCommission,
 }: {
   target: DialogueTarget;
   name: string;
@@ -205,6 +231,7 @@ export function PartnerDialogue({
   onBack: () => void;
   onSettings: () => void;
   onReference: (reference: PartnerDialogueReference) => void;
+  onCreateCommission?: (question: string) => void;
 }) {
   const { session, setDraft, submit } = usePartnerDialogue(target, ask, loadHistory);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -233,6 +260,9 @@ export function PartnerDialogue({
         </button>
         <p title={commission}>{commission}</p>
       </div>
+      {!onCreateCommission && (session.turns.length > 0 || session.pending) && (
+        <p className="dialogue-hint">该伙伴当前无法接收新委托。</p>
+      )}
       {session.turns.length === 0 && !session.pending && formAvailable && (
         <p className="dialogue-hint">可以询问这份委托的进度、分工或复核结果。</p>
       )}
@@ -243,10 +273,7 @@ export function PartnerDialogue({
               key={id ?? `turn-${index}`}
               ref={index === session.turns.length - 1 ? latestTurn : undefined}
             >
-              <p className="dialogue-question">
-                <strong>你</strong>
-                <span>{question}</span>
-              </p>
+              <QuestionBubble question={question} onCreateCommission={onCreateCommission} />
               <div className="dialogue-answer">
                 <p>
                   <strong>{name}</strong>
@@ -279,10 +306,10 @@ export function PartnerDialogue({
       )}
       {session.pending && (
         <>
-          <p className="dialogue-question">
-            <strong>你</strong>
-            <span>{session.pendingQuestion}</span>
-          </p>
+          <QuestionBubble
+            question={session.pendingQuestion}
+            onCreateCommission={onCreateCommission}
+          />
           <p className="dialogue-hint" role="status">
             正在等待{name}回答…
           </p>

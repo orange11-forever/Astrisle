@@ -34,6 +34,9 @@ export async function runCommissionPlanner(
         content:
           'You plan real project work, never a fixed demonstration. You must call propose_plan, not write a prose plan. Produce a DAG of 2+ tasks using the commission agents. Match any partners and roles named in the goal to their entries in agents and assign each task by its stable agentId. Task kind must be investigate, implement, review, or integrate; author is a role, not a task kind. Every author, including investigate, must publish actual files and have a different reviewer DIRECTLY depending on that author and covering its criteria. Transitive dependency alone does not review preparatory outputs. Review tasks are read-only and finish with submit_review; never assign them report-file creation. Reviewers depend on their authors via artifact_available, while all dependencies on a review use task_passed. A downstream author waiting for a review must also directly depend on the original authors whose files it consumes. A consumer can start via artifact_available directly from an author, or wait for an earlier review; do not create a review-wait deadlock. Assign each output path to one author task for the commission, including across sequential tasks. When a reviewer requests changes, the runtime automatically schedules the original author to revise the rejected files and repeats the review. Do not plan an additional task to publish those same paths after review. Use only registered capabilities. Write reviewable Markdown, CSV or TSV sources for document and data work when appropriate. For a requested native document, publish the source first, then render the published source with render_source and publish the native output. This can be one author task, or a downstream renderer task that consumes the exact pinned published source and publishes only its generated outputs without republishing the input. Review both files. If only the source is requested, publish the source. Keep the graph as small as the goal permits and specify each task scope clearly.' +
           ' Set outputPaths for every task. List each known file exactly once under the task responsible for publishing it. If a separate renderer is requested, give the source writer only the editable sources and assign the native files exclusively to the dependent renderer. Reviews have an empty list.' +
+          (s.commission.leadAgentId
+            ? ' The structured leadAgentId takes precedence over conflicting names or roles in the goal and its revisions. Assign that exact partner at least one non-review task to create and publish their own file for an acceptance criterion. Forwarding another author’s file does not count. Assign a different partner to review it directly.'
+            : '') +
           (canSearchWeb(s.commission.scope)
             ? ' For a goal that requests online research, assign the sourced report to an investigate task. Its author uses web_search to find leads and web_read on original pages, publishes the findings with source receipts, and has an independent reviewer compare the report with those original pages. Use other task kinds for work that does not require online research.'
             : '') +
@@ -43,6 +46,7 @@ export async function runCommissionPlanner(
         role: 'user',
         content: JSON.stringify({
           goal: s.commission.goal,
+          leadAgentId: s.commission.leadAgentId,
           agents: s.agents.map((agent) => ({
             ...plannerPartner(agent),
             githubSkillDiscovery: githubSkillAuthorization(agent, s.commission.scope)?.mode,
@@ -76,7 +80,12 @@ export async function runCommissionPlanner(
         const proposal = response.calls.find((call) => call.name === 'propose_plan');
         if (!proposal) throw new Error('Provider did not return a structured plan');
         validateArguments(proposal.args, planTool.parameters);
-        plan = validatePlan(proposal.args.tasks, s.commission.criteria, s.agents);
+        plan = validatePlan(
+          proposal.args.tasks,
+          s.commission.criteria,
+          s.agents,
+          s.commission.leadAgentId,
+        );
         ctx.store.endCall(runId, { ok: true });
         break;
       } catch (error) {

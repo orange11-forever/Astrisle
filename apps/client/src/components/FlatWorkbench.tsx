@@ -1,6 +1,7 @@
 import {
   Archive,
   ArrowRight,
+  ChevronRight,
   Compass,
   Inbox,
   Layers,
@@ -11,6 +12,7 @@ import {
 import type { Bootstrap, ProjectSnapshot, Workspace } from '@astrisle/contracts';
 import type { Panel } from '../Scene';
 import { islandAppearance, type IslandThemeId } from '../islands';
+import { partnerLabel } from '../partner-label';
 import { Status } from './StudioPrimitives';
 import { taskKindLabel } from './evidence-format';
 
@@ -22,6 +24,7 @@ export function FlatWorkbench({
   workspace,
   islandThemeOverrides,
   snapshot,
+  currentPartners,
   commissionPartners,
   openRequestsCount,
   artifactFamilyCount,
@@ -33,6 +36,7 @@ export function FlatWorkbench({
   onEnterIsland,
   onOpenPanel,
   onOpenTask,
+  onOpenPartner,
   onOpenDialogue,
   onCreateCommission,
 }: {
@@ -43,6 +47,7 @@ export function FlatWorkbench({
   workspace?: Workspace;
   islandThemeOverrides: ReadonlyMap<string, IslandThemeId>;
   snapshot?: ProjectSnapshot;
+  currentPartners: readonly { id: string; name: string; workingElsewhere?: boolean }[];
   commissionPartners: ProjectSnapshot['agents'];
   openRequestsCount: number;
   artifactFamilyCount: number;
@@ -54,6 +59,7 @@ export function FlatWorkbench({
   onEnterIsland: () => void;
   onOpenPanel: (panel: Panel) => void;
   onOpenTask: (taskId: string) => void;
+  onOpenPartner: (partnerId: string) => void;
   onOpenDialogue: (partnerId: string) => void;
   onCreateCommission: () => void;
 }) {
@@ -193,47 +199,92 @@ export function FlatWorkbench({
               )}
             </div>
 
-            {snapshot && (
-              <div className="flat-columns">
-                <section className="flat-section-card" aria-label="委托伙伴状态">
+            <div className={`flat-columns${snapshot ? '' : ' flat-columns-single'}`}>
+              <div className="flat-partner-sections">
+                <section className="flat-section-card" aria-label="当前伙伴名单">
                   <div className="flat-section-head">
-                    <h3>委托伙伴</h3>
-                    <span className="quiet">{commissionPartners.length} 位</span>
+                    <h3>当前伙伴</h3>
+                    <span className="quiet">{currentPartners.length} 位</span>
                   </div>
                   <div className="flat-partner-list">
-                    {commissionPartners.map((partner) => {
-                      const name = characterName(partner.id);
-                      const activeTask = snapshot.tasks.find(
-                        (t) => t.agentId === partner.id && t.status === 'running',
+                    {currentPartners.map((partner) => {
+                      const name = partnerLabel(partner.id, currentPartners);
+                      const activeTask = snapshot?.tasks.find(
+                        (task) => task.agentId === partner.id && task.status === 'running',
                       );
                       return (
-                        <div className="flat-partner-row" key={partner.id}>
-                          <div className="flat-partner-info">
-                            <span
-                              className={`partner-small ${partner.id === 'mori' || partner.id === 'luma' ? partner.id : 'custom-partner'}`}
-                              aria-hidden="true"
-                            >
-                              {[...name][0]}
-                            </span>
-                            <div>
-                              <strong>{name}</strong>
-                              <small>{activeTask ? activeTask.title : '待命中'}</small>
-                            </div>
-                          </div>
+                        <div key={partner.id} data-partner-id={partner.id}>
                           <button
+                            className="flat-partner-row flat-partner-picker"
                             type="button"
-                            aria-label={`打开${name}对话`}
-                            onClick={() => onOpenDialogue(partner.id)}
+                            aria-label={`查看${name}详情`}
+                            onClick={() => onOpenPartner(partner.id)}
                           >
-                            <MessageCircle size={14} aria-hidden="true" />
-                            对话
+                            <span className="flat-partner-info">
+                              <span
+                                className={`partner-small ${partner.id === 'mori' || partner.id === 'luma' ? partner.id : 'custom-partner'}`}
+                                aria-hidden="true"
+                              >
+                                {[...name][0]}
+                              </span>
+                              <span className="flat-partner-caption">
+                                <strong>{name}</strong>
+                                {partner.workingElsewhere ? (
+                                  <small>在其他岛工作</small>
+                                ) : (
+                                  activeTask && <small>{activeTask.title}</small>
+                                )}
+                              </span>
+                            </span>
+                            <ChevronRight size={14} aria-hidden="true" />
                           </button>
                         </div>
                       );
                     })}
                   </div>
                 </section>
-
+                {snapshot && (
+                  <section className="flat-section-card" aria-label="委托伙伴状态">
+                    <div className="flat-section-head">
+                      <h3>本单伙伴</h3>
+                      <span className="quiet">{commissionPartners.length} 位</span>
+                    </div>
+                    <div className="flat-partner-list">
+                      {commissionPartners.map((partner) => {
+                        const name = characterName(partner.id);
+                        const activeTask = snapshot.tasks.find(
+                          (t) => t.agentId === partner.id && t.status === 'running',
+                        );
+                        return (
+                          <div className="flat-partner-row" key={partner.id}>
+                            <div className="flat-partner-info">
+                              <span
+                                className={`partner-small ${partner.id === 'mori' || partner.id === 'luma' ? partner.id : 'custom-partner'}`}
+                                aria-hidden="true"
+                              >
+                                {[...name][0]}
+                              </span>
+                              <div>
+                                <strong>{name}</strong>
+                                <small>{activeTask ? activeTask.title : '待命中'}</small>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`打开${name}对话`}
+                              onClick={() => onOpenDialogue(partner.id)}
+                            >
+                              <MessageCircle size={14} aria-hidden="true" />
+                              对话
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </div>
+              {snapshot && (
                 <section className="flat-section-card" aria-label="任务进展">
                   <div className="flat-section-head">
                     <h3>任务进展</h3>
@@ -268,8 +319,8 @@ export function FlatWorkbench({
                     </div>
                   )}
                 </section>
-              </div>
-            )}
+              )}
+            </div>
           </>
         )}
       </div>

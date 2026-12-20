@@ -47,6 +47,7 @@ export const statusText: Record<string, string> = {
 export const panelTitles: Record<Panel, string> = {
   goal: '目标与计划',
   tasks: '伙伴与任务',
+  partner: '伙伴详情',
   dialogue: '伙伴对话',
   evidence: '检查与证据',
   artifacts: '成果与验收',

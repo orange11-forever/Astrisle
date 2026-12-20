@@ -79,13 +79,33 @@ export function commissionSummaryChanged(existing: Commission, incoming: Commiss
 export function syncBootstrapCommission(
   previous: Bootstrap | undefined,
   incoming: Commission,
+  running?: ReadonlySet<string>,
 ): Bootstrap | undefined {
   if (!previous) return previous;
   const index = previous.commissions.findIndex((entry) => entry.id === incoming.id);
   if (index === -1) return previous;
   const existing = previous.commissions[index]!;
-  if (!commissionSummaryChanged(existing, incoming)) return previous;
-  const commissions = previous.commissions.slice();
-  commissions[index] = incoming;
-  return { ...previous, commissions };
+  let next = previous;
+  if (commissionSummaryChanged(existing, incoming)) {
+    const commissions = previous.commissions.slice();
+    commissions[index] = incoming;
+    next = { ...previous, commissions };
+  }
+  // Only the writable commission can occupy partners on this island.
+  if (
+    !running ||
+    (['accepted', 'cancelled', 'failed'].includes(existing.status) &&
+      existing.status === incoming.status)
+  )
+    return next;
+  const before = previous.runningPartners ?? [];
+  const local = before.filter((p) => p.workspaceId === incoming.workspaceId);
+  if (local.length === running.size && local.every((p) => running.has(p.agentId))) return next;
+  return {
+    ...next,
+    runningPartners: [
+      ...before.filter((p) => p.workspaceId !== incoming.workspaceId && !running.has(p.agentId)),
+      ...Array.from(running, (agentId) => ({ agentId, workspaceId: incoming.workspaceId })),
+    ],
+  };
 }

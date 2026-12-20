@@ -19,6 +19,7 @@ import type {
   HostAPI,
   PartnerDialogueReference,
   ProjectSnapshot,
+  SubmitInput,
 } from '@astrisle/contracts';
 import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
 import type { StudioDistrict } from './StudioCamera';
@@ -36,6 +37,9 @@ import { islandAppearance } from './islands';
 import { resolveEscAction } from './hooks/overlay-shortcuts';
 import { useStudioAtmosphere } from './hooks/useStudioAtmosphere';
 import { useStudioPreferences } from './hooks/useStudioPreferences';
+import { useCommissionDraft } from './hooks/useCommissionDraft';
+import { partnerLabel } from './partner-label';
+import { PartnerDetails } from './components/PartnerDetails';
 import { Empty, Modal, Status, isDistrict, panelTitles } from './components/StudioPrimitives';
 import { TopHud } from './components/TopHud';
 import { NavRail } from './components/NavRail';
@@ -56,6 +60,7 @@ import {
 const StudioScene = lazy(() => import('./Scene').then((m) => ({ default: m.StudioScene })));
 const Archipelago = lazy(() => import('./Archipelago').then((m) => ({ default: m.Archipelago })));
 const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
+type WorkUpdate = { commission: ProjectSnapshot['commission']; running: ReadonlySet<string> };
 
 export function App() {
   const host = window.astrisle;
@@ -64,6 +69,7 @@ export function App() {
   bootstrapRef.current = bootstrap;
   const [loadError, setLoadError] = useState('');
   const refreshOrder = useRef({ issued: 0, applied: 0 });
+  const pendingRefreshes = useRef(new Set<Map<string, WorkUpdate>>());
   const [snapshot, setSnapshot] = useState<ProjectSnapshot>();
   const [commissionId, setCommissionId] = useState('');
   const [loadingCommission, setLoadingCommission] = useState(false);
@@ -83,6 +89,11 @@ export function App() {
   }, []);
 
   const [workspaceId, setWorkspaceId] = useState('');
+  const activeIsland = useRef(workspaceId);
+  activeIsland.current = workspaceId;
+  const drafts = useCommissionDraft();
+  const { closeDraft } = drafts;
+  const [partner, setPartner] = useState<{ id: string; activity?: string }>();
   const celebration = useCompletionCelebration(snapshot?.commission, workspaceId);
   const [panel, setPanel] = useState<Panel>('goal');
   const [dialogueTarget, setDialogueTarget] = useState<DialogueTarget>();
@@ -92,7 +103,7 @@ export function App() {
     id: string;
   }>();
   const dialoguePreviewRequest = useRef(0);
-  const [modal, setModal] = useState<'workspace' | 'commission' | null>(null);
+  const [modal, setModal] = useState<'workspace' | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeIsError, setNoticeIsError] = useState(false);
 
@@ -147,14 +158,23 @@ export function App() {
   const refresh = useCallback(async () => {
     if (!host) return;
     const request = ++refreshOrder.current.issued;
-    const next = await host.bootstrap();
-    if (!next.characters && host.getCharacters) next.characters = await host.getCharacters();
-    if (request < refreshOrder.current.applied) return;
-    refreshOrder.current.applied = request;
-    bootstrapRef.current = next;
-    setLoadError('');
-    setBootstrap(next);
-    setWorkspaceId((current) => current || next.workspaces[0]?.id || '');
+    // A task can finish while the desktop is still loading profiles and provider settings.
+    const updates = new Map<string, WorkUpdate>();
+    pendingRefreshes.current.add(updates);
+    try {
+      let next = await host.bootstrap();
+      if (!next.characters && host.getCharacters) next.characters = await host.getCharacters();
+      if (request < refreshOrder.current.applied) return;
+      refreshOrder.current.applied = request;
+      for (const { commission, running } of updates.values())
+        next = syncBootstrapCommission(next, commission, running) ?? next;
+      bootstrapRef.current = next;
+      setLoadError('');
+      setBootstrap(next);
+      setWorkspaceId((current) => current || next.workspaces[0]?.id || '');
+    } finally {
+      pendingRefreshes.current.delete(updates);
+    }
   }, [host]);
 
   const loadStudio = useCallback(() => {
@@ -196,13 +216,18 @@ export function App() {
     () =>
       host?.onSnapshot((s) => {
         receiveSnapshot(s);
+        const running = new Set(
+          s.tasks.filter((t) => t.status === 'running').map((t) => t.agentId),
+        );
+        for (const updates of pendingRefreshes.current)
+          updates.set(s.commission.id, { commission: s.commission, running });
         const current = bootstrapRef.current;
         if (!current || !current.commissions.some((c) => c.id === s.commission.id)) {
           void refresh().catch(() => {});
           return;
         }
         setBootstrap((previous) => {
-          const next = syncBootstrapCommission(previous, s.commission);
+          const next = syncBootstrapCommission(previous, s.commission, running);
           bootstrapRef.current = next;
           return next;
         });
@@ -341,6 +366,9 @@ export function App() {
   );
 
   const workspace = bootstrap?.workspaces.find((w) => w.id === workspaceId);
+  const activeCommission = bootstrap?.commissions.find(
+    (c) => c.workspaceId === workspaceId && !['cancelled', 'accepted', 'failed'].includes(c.status),
+  );
   const dailyNewsHost = supportsDailyNews(host) ? host : undefined;
   const dailyNewsAvailable = !!workspace && !!dailyNewsHost;
   const openRequests = useMemo(
@@ -357,12 +385,25 @@ export function App() {
     );
   const provider = bootstrap?.provider;
   const characters = bootstrap?.characters ?? FALLBACK_CHARACTERS;
-  const characterName = useCallback(
-    (id: string) =>
-      characters.find((profile) => profile.id === id)?.displayName ||
-      snapshot?.agents.find((agent) => agent.id === id)?.name ||
-      id,
-    [characters, snapshot],
+  const workingElsewhere = useMemo(
+    () =>
+      new Set(
+        bootstrap?.runningPartners
+          ?.filter((p) => p.workspaceId !== workspaceId)
+          .map((p) => p.agentId),
+      ),
+    [bootstrap?.runningPartners, workspaceId],
+  );
+  const currentPartners = useMemo(
+    () =>
+      characters
+        .filter((p) => p.id !== 'user')
+        .map((p) => ({
+          id: p.id,
+          name: p.displayName,
+          workingElsewhere: workingElsewhere.has(p.id),
+        })),
+    [characters, workingElsewhere],
   );
   const commissionPartners = useMemo(
     () =>
@@ -370,6 +411,20 @@ export function App() {
         ? snapshot.agents.filter((agent) => agent.id !== 'user')
         : [],
     [commissionId, snapshot],
+  );
+  const displayRoster = useMemo(
+    () => [
+      ...currentPartners,
+      ...commissionPartners.filter((agent) => !currentPartners.some((p) => p.id === agent.id)),
+    ],
+    [commissionPartners, currentPartners],
+  );
+  const characterName = useCallback(
+    (id: string) =>
+      id === 'user'
+        ? (characters.find((p) => p.id === id)?.displayName ?? '我')
+        : partnerLabel(id, displayRoster),
+    [characters, displayRoster],
   );
   const activeDialogue =
     dialogueTarget?.commissionId === commissionId &&
@@ -527,12 +582,52 @@ export function App() {
     showNotice('这份引用资料在当前委托中暂不可用。');
   };
 
-  const switchWorkspace = useCallback((id: string) => {
-    setWorkspaceId(id);
-    setCommissionId('');
-    setInspectorOpen(false);
-    setNavOpen(false);
-  }, []);
+  const openPartner = useCallback(
+    (id: string, activity?: string) => {
+      if (id === 'user') return;
+      setPartner({ id, activity });
+      openPanel('partner');
+    },
+    [openPanel],
+  );
+
+  const newCommission = (leadAgentId?: string, goal?: string) => {
+    if (!workspace) return setModal('workspace');
+    drafts.openDraft(workspace.id, leadAgentId, goal);
+  };
+  const viewCommission = (id: string) => {
+    closeDraft();
+    setCommissionId(id);
+    openPanel('goal');
+  };
+  const submitDraft = async (payload?: Omit<SubmitInput, 'requestId'>) => {
+    if (!host || !workspace) return;
+    const result = payload
+      ? await drafts.submit(payload, host.submit)
+      : await drafts.retry(host.submit);
+    if (!result) return;
+    if (result.ok && result.commissionId && activeIsland.current === workspace.id) {
+      viewCommission(result.commissionId);
+      showNotice('委托已提交');
+    }
+    // Refresh failures do not invalidate an already received submit receipt.
+    void refresh().catch(() => showNotice('暂时无法更新工作室列表，请稍后重试。', true));
+  };
+
+  const switchWorkspace = useCallback(
+    (id: string) => {
+      closeDraft();
+      setPartner(undefined);
+      setPanel('goal');
+      selected.current = '';
+      setSnapshot(undefined);
+      setWorkspaceId(id);
+      setCommissionId('');
+      setInspectorOpen(false);
+      setNavOpen(false);
+    },
+    [closeDraft],
+  );
 
   const selectWorkspaceAndEnter = useCallback(
     (id: string) => {
@@ -607,11 +702,8 @@ export function App() {
         onCloseNav={() => setNavOpen(false)}
         onSelectWorkspace={selectWorkspaceAndEnter}
         onNewWorkspace={() => setModal('workspace')}
-        onNewCommission={() => setModal('commission')}
-        onSelectCommission={(id) => {
-          setCommissionId(id);
-          openPanel('goal');
-        }}
+        onNewCommission={() => newCommission()}
+        onSelectCommission={viewCommission}
         onOpenPanel={openPanel}
       />
       <main
@@ -672,7 +764,8 @@ export function App() {
               snapshot={snapshot}
               onPanel={openPanel}
               dailyNewsAvailable={dailyNewsAvailable}
-              onPartner={openDialogue}
+              onPartner={openPartner}
+              workingElsewhere={workingElsewhere}
               reduced={reduced}
               reset={reset}
               fixed={fixed}
@@ -695,6 +788,7 @@ export function App() {
             workspace={workspace}
             islandThemeOverrides={prefs.islandThemeOverrides}
             snapshot={snapshot}
+            currentPartners={currentPartners}
             commissionPartners={commissionPartners}
             openRequestsCount={openRequests.length}
             artifactFamilyCount={artifactFamilies.length}
@@ -710,7 +804,8 @@ export function App() {
             onOpenPanel={openPanel}
             onOpenTask={openTask}
             onOpenDialogue={openDialogue}
-            onCreateCommission={() => setModal(workspace ? 'commission' : 'workspace')}
+            onOpenPartner={openPartner}
+            onCreateCommission={() => newCommission()}
           />
         )}
         <StageControls
@@ -744,7 +839,7 @@ export function App() {
             setReset((r) => r + 1);
           }}
           onOpenDockPanel={openPanel}
-          onCreateCommission={() => setModal(workspace ? 'commission' : 'workspace')}
+          onCreateCommission={() => newCommission()}
         />
       </main>
       <aside
@@ -767,7 +862,7 @@ export function App() {
             </h2>
           </div>
           <div>
-            {snapshot && panel !== 'dailyNews' && (
+            {snapshot && panel !== 'dailyNews' && panel !== 'partner' && (
               <span className="revision">修订 {snapshot.commission.revision}</span>
             )}
             <button
@@ -801,7 +896,34 @@ export function App() {
                   <ArrowLeft size={14} aria-hidden="true" /> 返回对话
                 </button>
               )}
-            {panel === 'dailyNews' ? (
+            {panel === 'partner' && partner ? (
+              inspectorOpen && (
+                <PartnerDetails
+                  key={partner.id}
+                  name={partnerLabel(partner.id, currentPartners)}
+                  workingElsewhere={
+                    currentPartners.find((p) => p.id === partner.id)?.workingElsewhere
+                  }
+                  activity={partner.activity}
+                  task={snapshot?.tasks.find(
+                    (t) => t.agentId === partner.id && t.status === 'running',
+                  )}
+                  canAssign={Boolean(
+                    host && workspace && currentPartners.some((p) => p.id === partner.id),
+                  )}
+                  assignmentHint={
+                    !host
+                      ? '在桌面版中可以委托伙伴工作。'
+                      : !workspace
+                        ? '请先创建或选择一座岛屿。'
+                        : '这位伙伴已不在当前名单中。'
+                  }
+                  canAsk={commissionPartners.some((p) => p.id === partner.id)}
+                  onAssign={() => newCommission(partner.id)}
+                  onAsk={() => openDialogue(partner.id)}
+                />
+              )
+            ) : panel === 'dailyNews' ? (
               workspace && dailyNewsHost ? (
                 inspectorOpen && (
                   <DailyNewsPanel
@@ -849,11 +971,7 @@ export function App() {
                       : '浏览器可以浏览岛屿。创建项目和执行任务需要使用桌面版。'}
                   </Empty>
                   {host && (
-                    <button
-                      type="button"
-                      className="primary wide"
-                      onClick={() => setModal(workspace ? 'commission' : 'workspace')}
-                    >
+                    <button type="button" className="primary wide" onClick={() => newCommission()}>
                       {workspace ? '新建委托' : '创建岛屿'}
                     </button>
                   )}
@@ -879,6 +997,9 @@ export function App() {
                       );
                     }}
                     onReference={openDialogueReference}
+                    onCreateCommission={(question) =>
+                      newCommission(activeDialogue.partnerId, question)
+                    }
                   />
                 )}
                 {panel === 'goal' && (
@@ -945,8 +1066,7 @@ export function App() {
           onCreate={(name, sourcePath) =>
             run(async () => {
               const w = await host!.createWorkspace({ name, sourcePath });
-              setWorkspaceId(w.id);
-              setCommissionId('');
+              switchWorkspace(w.id);
               setModal(null);
               setOverview(true);
               setInspectorOpen(false);
@@ -955,28 +1075,24 @@ export function App() {
           onChoose={() => host!.chooseDirectory()}
         />
       )}
-      {modal === 'commission' && workspace && (
+      {workspace && drafts.workspaceId === workspace.id && drafts.draft && (
         <CommissionModal
+          key={workspace.id}
           workspace={workspace}
+          activeCommission={activeCommission}
+          draft={drafts.draft}
+          onChange={drafts.updateDraft}
+          onOpenCommission={viewCommission}
           characters={characters}
           busy={busy}
           configured={provider?.configured || false}
           onSettings={() => {
-            setModal(null);
+            closeDraft();
             openPanel('settings');
           }}
-          onClose={() => setModal(null)}
-          onSubmit={(input) =>
-            run(async () => {
-              const result = await host!.submit(input);
-              if (result.ok && result.commissionId) {
-                setCommissionId(result.commissionId);
-                openPanel('goal');
-                setModal(null);
-              }
-              return result;
-            })
-          }
+          onClose={closeDraft}
+          onSubmit={submitDraft}
+          onRetry={() => submitDraft()}
         />
       )}
       {preview && (

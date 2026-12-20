@@ -296,4 +296,11 @@ describe('syncBootstrapCommission', () => {
     expect(next?.commissions[0]).toBe(first);
     expect(next?.commissions[1]).toBe(updated);
   });
+
+  it('tracks work on other islands by ID only and clears the hint when a task finishes', () => {
+    const busy = syncBootstrapCommission(baseBootstrap, first, new Set(['mori']));
+    expect(busy?.runningPartners).toEqual([{ agentId: 'mori', workspaceId: 'workspace-1' }]);
+    const completed = syncBootstrapCommission(busy, first, new Set());
+    expect(completed?.runningPartners).toEqual([]);
+  });
 });

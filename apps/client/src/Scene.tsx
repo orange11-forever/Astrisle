@@ -59,6 +59,7 @@ import { Confetti } from './Confetti';
 import { IslandLeisure } from './IslandLeisure';
 import { islandAppearance } from './islands';
 import type { IslandThemeId } from './islands';
+import { partnerLabel } from './partner-label';
 import {
   advanceLeisure,
   createLeisure,
@@ -83,6 +84,7 @@ export type Panel =
   | 'goal'
   | 'tasks'
   | 'dialogue'
+  | 'partner'
   | 'evidence'
   | 'artifacts'
   | 'requests'
@@ -225,8 +227,10 @@ function Label({
     <Html portal={portal} position={position} center zIndexRange={[4, 0]}>
       <button
         ref={nameplate}
+        type="button"
         className="scene-label"
         title={title}
+        aria-label={title}
         onClick={onClick}
         data-character-id={characterId}
         data-task-id={taskId}
@@ -417,7 +421,8 @@ function Avatar({
   intent,
   reduced,
   onClick,
-  dialogueAvailable,
+  name,
+  workingElsewhere = false,
   preview = false,
   profile,
   life,
@@ -429,8 +434,9 @@ function Avatar({
   task?: Task;
   intent?: SceneIntent;
   reduced: boolean;
-  onClick?: () => void;
-  dialogueAvailable?: boolean;
+  onClick?: (activity: string) => void;
+  name?: string;
+  workingElsewhere?: boolean;
   preview?: boolean;
   profile: CharacterProfile;
   life: LeisureWorld;
@@ -451,6 +457,18 @@ function Avatar({
   }
   const leisure = useMemo(() => createLeisure(id), [id]);
   const [leisureLabel, setLeisureLabel] = useState('散步');
+  const activityLabel = workingElsewhere
+    ? '在其他岛工作'
+    : task
+      ? task.status === 'running'
+        ? '工作中'
+        : task.status === 'waiting_input'
+          ? '等待输入'
+          : task.status === 'waiting_approval'
+            ? '等待审批'
+            : '待命'
+      : leisureLabel;
+  const displayName = name ?? profile.displayName;
   const label = useRef('散步');
   useEffect(() => {
     life.states.set(id, leisure);
@@ -465,7 +483,11 @@ function Avatar({
     carrying: false,
     time: 0,
   });
-  const roaming = !preview && !intent && (!task || ['passed', 'cancelled'].includes(task.status));
+  const roaming =
+    !workingElsewhere &&
+    !preview &&
+    !intent &&
+    (!task || ['passed', 'cancelled'].includes(task.status));
   useFrame((_, delta) => {
     if (!root.current || !walker.current) return;
     advanceLeisure(leisure, delta, {
@@ -511,7 +533,8 @@ function Avatar({
     const walking = state.speed > 0.025 && !reduced && activity && weight === 0;
     const atStation = state.route.length === 0 && weight === 0;
     const waitingOnModel = task?.status === 'running' && /model|response|等待/i.test(task.step);
-    const working = task?.status === 'running' && (!id.startsWith('partner-') || atStation);
+    const working =
+      (workingElsewhere || task?.status === 'running') && (!id.startsWith('partner-') || atStation);
     motion.current.walking = walking;
     motion.current.working = working;
     motion.current.carrying = !!intent;
@@ -621,7 +644,7 @@ function Avatar({
       position={[home[0], characterHeight, home[1]]}
       onClick={(event) => {
         event.stopPropagation();
-        onClick?.();
+        onClick?.(activityLabel);
       }}
     >
       <group ref={seatPivot}>
@@ -634,25 +657,18 @@ function Avatar({
         <group ref={labelRoot} position={[0, 2.12, 0]}>
           <Label
             position={[0, 0, 0]}
-            onClick={onClick}
+            onClick={onClick && (() => onClick(activityLabel))}
             characterId={id}
             taskId={task?.id}
-            title={dialogueAvailable ? `与${profile.displayName}对话` : undefined}
+            title={`查看${displayName}详情`}
             nameplate={nameplate}
             home={home}
           >
             <b>{profile.displayName}</b>
-            <span>
-              {task
-                ? task.status === 'running'
-                  ? '工作中'
-                  : task.status === 'waiting_input'
-                    ? '等待输入'
-                    : task.status === 'waiting_approval'
-                      ? '等待审批'
-                      : '待命'
-                : leisureLabel}
-            </span>
+            {displayName !== profile.displayName && (
+              <small>{displayName.slice(profile.displayName.length)}</small>
+            )}
+            <span>{activityLabel}</span>
           </Label>
         </group>
       )}
@@ -666,6 +682,7 @@ const World = memo(function World({
   onPanel,
   dailyNewsAvailable,
   onPartner,
+  workingElsewhere,
   reduced,
   reset,
   fixed,
@@ -682,7 +699,8 @@ const World = memo(function World({
   snapshot?: ProjectSnapshot;
   onPanel: (panel: Panel) => void;
   dailyNewsAvailable?: boolean;
-  onPartner: (partnerId: CharacterId) => void;
+  onPartner: (partnerId: CharacterId, activity?: string) => void;
+  workingElsewhere?: ReadonlySet<string>;
   reduced: boolean;
   reset: number;
   fixed: boolean;
@@ -711,8 +729,12 @@ const World = memo(function World({
     const profiles = new Map(DEFAULT_CHARACTERS.map((profile) => [profile.id, profile]));
     for (const profile of characters ?? []) profiles.set(profile.id, profile);
     const homes = getIslandCharacterHomes([...profiles.keys()]);
+    const partners = Array.from(profiles.values())
+      .filter(({ id }) => id !== 'user')
+      .map(({ id, displayName }) => ({ id, name: displayName }));
     return Array.from(profiles.values(), (profile, index) => ({
       profile,
+      name: partnerLabel(profile.id, partners),
       home: homes.get(profile.id)!,
       color:
         profile.id === 'mori'
@@ -944,19 +966,24 @@ const World = memo(function World({
         <Plant key={i} position={p as V3} scale={i > 2 ? 0.8 : 1} />
       ))}
       <ReadingGallery />
-      {actors.map(({ id, profile, home, color, task }) => (
+      {actors.map(({ id, profile, name, home, color, task }) => (
         <Avatar
           key={id}
           life={life}
           profile={profile}
+          name={name}
           home={home}
           color={color}
           task={task}
           {...placements.get(id)!}
           reduced={reduced}
           weather={weather}
-          onClick={id === 'user' ? undefined : () => onPartner(id)}
-          dialogueAvailable={id !== 'user' && snapshot?.agents.some((agent) => agent.id === id)}
+          workingElsewhere={workingElsewhere?.has(id)}
+          onClick={
+            id === 'user'
+              ? undefined
+              : (activity) => onPartner(id, workingElsewhere?.has(id) ? undefined : activity)
+          }
         />
       ))}
     </>
@@ -994,7 +1021,8 @@ export const StudioScene = memo(function StudioScene(props: {
   snapshot?: ProjectSnapshot;
   onPanel: (panel: Panel) => void;
   dailyNewsAvailable?: boolean;
-  onPartner: (partnerId: CharacterId) => void;
+  onPartner: (partnerId: CharacterId, activity?: string) => void;
+  workingElsewhere?: ReadonlySet<string>;
   reduced: boolean;
   reset: number;
   fixed: boolean;

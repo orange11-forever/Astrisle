@@ -1,5 +1,6 @@
 /** Shared public boundary. Never expose provider credentials to snapshots. */
 export { isSearchEndpoint, isSourceHostname } from './web-research';
+export { submitSchema, budgetSchema, identifier } from './submission';
 import type { DailyNewsSettings, DailyNewsMailbox, DailyNewsIssue } from './daily-news';
 export * from './daily-news';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from './git-delivery';
@@ -160,6 +161,8 @@ export interface UserRequest {
   createdAt: string;
 }
 export interface Commission {
+  /** Stable partner ID in the submitted roster. Omitted for automatic assignment. */
+  leadAgentId?: string;
   gitDeliveryRequested?: boolean;
   id: string;
   workspaceId: string;
@@ -261,6 +264,8 @@ export const DEFAULT_CHARACTERS: readonly CharacterProfile[] = [
 export interface Bootstrap {
   workspaces: Workspace[];
   commissions: Commission[];
+  /** Only IDs are needed to indicate that a partner is working on another island. */
+  runningPartners?: { agentId: string; workspaceId: string }[];
   provider: ProviderSettings;
   capabilities: Capability[];
   version: string;
@@ -271,6 +276,7 @@ export interface NewWorkspaceInput {
   sourcePath?: string;
 }
 export interface SubmitInput {
+  leadAgentId?: string;
   gitDeliveryRequested?: boolean;
   requestId: string;
   workspaceId: string;
