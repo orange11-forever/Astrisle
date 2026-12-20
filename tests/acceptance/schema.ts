@@ -42,6 +42,19 @@ export const checkSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
 ]);
+const renderHandoffSchema = z
+  .object({
+    path: relativePath,
+    source: relativePath,
+    // The primary source is always required, along with any additional declared inputs.
+    pinnedSources: z.array(relativePath).min(1).max(50).optional(),
+  })
+  .strict()
+  .refine(
+    ({ path, source }) => path.toLowerCase() !== source.toLowerCase(),
+    'Render output must differ from its source',
+  );
+export type RenderHandoff = z.infer<typeof renderHandoffSchema>;
 export const scenarioSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
@@ -54,6 +67,17 @@ export const scenarioSchema = z
             goal: z.string().min(1).max(32000),
             criteria: z.array(z.string().min(1).max(2000)).min(1).max(30),
             checks: z.array(checkSchema).min(1).max(50),
+            preserveFromPrevious: z.array(relativePath).min(1).max(50).optional(),
+            renderHandoffs: z
+              .array(renderHandoffSchema)
+              .min(1)
+              .max(50)
+              .refine(
+                (handoffs) =>
+                  new Set(handoffs.map(({ path }) => path.toLowerCase())).size === handoffs.length,
+                'Each render output path must be unique',
+              )
+              .optional(),
           })
           .strict(),
       )
@@ -61,6 +85,10 @@ export const scenarioSchema = z
       .max(5),
   })
   .strict()
+  .refine((s) => !s.stages[0]?.preserveFromPrevious, {
+    path: ['stages', 0, 'preserveFromPrevious'],
+    message: 'The first stage has no previous export to preserve',
+  })
   .refine((s) => Object.keys(s.seed).length <= 100, 'Too many input files');
 export type AcceptanceScenario = z.infer<typeof scenarioSchema>;
 export type DeliverableCheck = z.infer<typeof checkSchema>;

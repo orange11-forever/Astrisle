@@ -360,6 +360,8 @@ async function commission(mode: 'selected' | 'public' | 'public-known' | 'disabl
   let resumedAfterDiscovery = false;
   let resumed = false;
   const server = createServer(async (req, res) => {
+    // A multi-byte character can straddle HTTP chunks in the captured skill.
+    req.setEncoding('utf8');
     let raw = '';
     for await (const part of req) raw += part;
     const request = JSON.parse(raw) as ModelInput;

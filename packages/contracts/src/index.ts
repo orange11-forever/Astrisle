@@ -84,7 +84,11 @@ export interface Task {
   description: string;
   /** Older saved commissions can still contain a retired Office task. */
   kind: TaskKind | 'office';
+  /** Known relative outputs assigned to this task by the plan. Does not grant write access. */
+  outputPaths?: string[];
   replacesTaskId?: string;
+  /** Rejected originals for ordinary review feedback, which may also require new files. */
+  rejectedVersionIds?: string[];
   artifactRework?: Pick<
     ArtifactReworkInput,
     'artifactId' | 'versionId' | 'instruction' | 'requestId'
@@ -546,6 +550,7 @@ export interface ModelTaskProposal {
   title: string;
   description: string;
   kind: TaskKind;
+  outputPaths?: string[];
   agentId: string;
   dependencies: string[];
   dependencyKinds?: Record<string, 'artifact_available' | 'task_passed'>;

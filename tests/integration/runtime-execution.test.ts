@@ -30,6 +30,7 @@ async function fixture(
   mode:
     | 'normal'
     | 'rework'
+    | 'rework_chain'
     | 'weak'
     | 'mutate'
     | 'forge'
@@ -40,6 +41,10 @@ async function fixture(
     | 'native'
     | 'native_single'
     | 'collision'
+    | 'relay'
+    | 'relay_conflict'
+    | 'retry_publication'
+    | 'review_gate'
     | 'process_tree' = 'normal',
   overrides: {
     executor?: ToolExecutor;
@@ -51,13 +56,27 @@ async function fixture(
     beforeReviewSubmit?: (inputs: ProjectSnapshot['artifacts']) => Promise<void>;
     seed?: Record<string, string>;
     processArgs?: string[];
+    swapConsumerRoles?: boolean;
+    reserveOutputs?: boolean;
   } = {},
 ) {
-  const native = mode === 'native' || mode === 'native_single';
+  const native = mode === 'native' || mode === 'native_single' || mode === 'review_gate';
   const chained = mode === 'targeted_chain';
-  const linked = mode === 'targeted' || mode === 'native' || mode === 'collision' || chained;
+  const linked =
+    mode === 'targeted' ||
+    mode === 'native' ||
+    mode === 'collision' ||
+    mode === 'relay' ||
+    mode === 'relay_conflict' ||
+    mode === 'review_gate' ||
+    chained ||
+    mode === 'rework_chain';
   const sourcePath = native ? 'draft.md' : 'result.txt';
-  const derivedPath = native ? 'memo.docx' : mode === 'collision' ? sourcePath : 'derived.txt';
+  const derivedPath = native
+    ? 'memo.docx'
+    : ['collision', 'relay', 'relay_conflict'].includes(mode)
+      ? sourcePath
+      : 'derived.txt';
   const renderAndPublish = () => [
     call('render_source', { source: sourcePath, output: derivedPath }),
     call('submit_artifact', {
@@ -85,6 +104,8 @@ async function fixture(
             {
               key: 'author',
               title: 'Create real file',
+              ...(mode === 'targeted' && { outputPaths: [sourcePath, 'sibling.txt'] }),
+              ...(overrides.reserveOutputs && { outputPaths: [sourcePath] }),
               description: `Write ${sourcePath} and publish it`,
               kind: 'implement',
               agentId: assignment ? partnerId(assignment[1]) : 'mori',
@@ -106,10 +127,17 @@ async function fixture(
                   {
                     key: 'consumer',
                     title: 'Build downstream result',
+                    ...(overrides.reserveOutputs && { outputPaths: [derivedPath] }),
                     description: `Read ${sourcePath} and publish ${derivedPath}`,
                     kind: 'implement',
-                    agentId: 'mori',
-                    dependencies: mode === 'collision' ? [] : ['author', 'review'],
+                    agentId:
+                      mode === 'review_gate' || overrides.swapConsumerRoles ? 'luma' : 'mori',
+                    dependencies:
+                      mode === 'collision'
+                        ? []
+                        : mode === 'review_gate'
+                          ? ['review']
+                          : ['author', 'review'],
                     criterionIds: ['c1'],
                   },
                   {
@@ -117,7 +145,8 @@ async function fixture(
                     title: 'Verify downstream result',
                     description: 'Read exact published downstream result',
                     kind: 'review',
-                    agentId: 'luma',
+                    agentId:
+                      mode === 'review_gate' || overrides.swapConsumerRoles ? 'mori' : 'luma',
                     dependencies: ['consumer'],
                     criterionIds: ['c1'],
                   },
@@ -151,10 +180,35 @@ async function fixture(
       ];
     } else if (first.task.kind !== 'review') {
       await overrides.beforeAuthorActions?.(first.goal);
-      if (mode === 'process_tree') {
-        calls = [call('process_run', { command: process.execPath, args: overrides.processArgs })];
-      } else if (mode === 'native' && first.task.title === 'Build downstream result') {
+      const conflict = messages
+        .filter((m: any) => m.role === 'tool')
+        .map((m: any) => JSON.parse(m.content))
+        .find(
+          (r: any) =>
+            r.code === 'ARTIFACT_PATH_CONFLICT' ||
+            (overrides.swapConsumerRoles && r.code === 'tool_error'),
+        );
+      if (conflict) {
         calls = [
+          call('ask_input', {
+            title: 'Resolve path conflict',
+            detail: overrides.swapConsumerRoles ? conflict.output : conflict.code,
+            kind: 'input',
+          }),
+        ];
+      } else if (mode === 'process_tree') {
+        calls = [call('process_run', { command: process.execPath, args: overrides.processArgs })];
+      } else if (native && first.task.title === 'Build downstream result') {
+        calls = [
+          ...(mode === 'review_gate'
+            ? [
+                call('submit_artifact', {
+                  path: sourcePath,
+                  name: 'Reused draft',
+                  mediaType: 'text/markdown',
+                }),
+              ]
+            : []),
           ...renderAndPublish(),
           call('complete_task', { summary: 'Published the rendered document' }),
         ];
@@ -171,13 +225,15 @@ async function fixture(
         ];
       } else {
         let content =
-          mode === 'rework' && !first.task.title.startsWith('Rework:')
+          (mode === 'rework' || mode === 'rework_chain') && first.task.title === 'Create real file'
             ? 'incorrect'
             : 'verified result';
         if (native)
           content = first.task.artifactRework
             ? '# Revised memo\n\nNew text.'
             : '# Memo\n\nInitial text.';
+        else if (mode === 'relay_conflict' && first.task.title === 'Build downstream result')
+          content = 'replaced by a different task';
         else if (first.task.artifactRework) content = 'user-directed revision';
         else if (chained && first.task.title.startsWith('Rework:'))
           content = 'corrected downstream result';
@@ -198,6 +254,31 @@ async function fixture(
           call('complete_task', { summary: 'Real file published' }),
         ];
         if (mode === 'native_single') calls.splice(-1, 0, ...renderAndPublish());
+        if (overrides.reserveOutputs)
+          calls.splice(
+            -1,
+            0,
+            call('workspace_write', { path: './MEMO.docx', content: 'premature' }),
+            call('render_source', { source: sourcePath, output: derivedPath }),
+            call('submit_artifact', {
+              path: derivedPath,
+              name: 'Wrong task',
+              mediaType: 'application/octet-stream',
+            }),
+          );
+        if (mode === 'retry_publication')
+          calls.splice(
+            -1,
+            0,
+            call('submit_artifact', { path, name: 'Result', mediaType: 'text/plain' }),
+          );
+        if (mode === 'rework_chain' && first.task.title.startsWith('Rework:'))
+          calls.splice(
+            -1,
+            0,
+            call('workspace_write', { path: 'notes.txt', content: 'Missing explanation' }),
+            call('submit_artifact', { path: 'notes.txt', name: 'Notes', mediaType: 'text/plain' }),
+          );
         if (mode === 'native_single' && !first.task.artifactRework)
           calls.splice(
             2,
@@ -591,6 +672,8 @@ it('keeps paused rework and its idempotency receipt through a runtime restart', 
   ).toMatchObject({ ok: true });
   const receipt = await runtime.requestArtifactRework(request);
   expect(receipt).toMatchObject({ ok: true });
+  const retained = (await runtime.snapshot(id)).tasks.find((t) => t.id === target.taskId);
+  expect(retained?.outputPaths).toEqual(['sibling.txt']);
   expect(
     await runtime.requestArtifactRework({
       ...request,
@@ -604,6 +687,15 @@ it('keeps paused rework and its idempotency receipt through a runtime restart', 
   expect(await restarted.requestArtifactRework(request)).toEqual(receipt);
   const queued = await restarted.snapshot(id);
   expect(queued.commission.status).toBe('paused');
+  expect(
+    queued.tasks.find((t) => t.artifactRework?.versionId === target.versionId)?.outputPaths,
+  ).toEqual(['result.txt']);
+  expect(
+    queued.tasks.find((t) => t.artifactRework?.versionId === secondTarget.versionId)?.outputPaths,
+  ).toEqual(['sibling.txt']);
+  expect(queued.tasks.filter((t) => t.kind === 'review').every((t) => !t.outputPaths?.length)).toBe(
+    true,
+  );
   expect(queued.commission.stepsUsed).toBe(initial.commission.stepsUsed);
   expect(queued.tasks.find((t) => t.artifactRework?.requestId === request.requestId)?.status).toBe(
     'queued',
@@ -817,13 +909,138 @@ it('reworks a same-task source and its rendered output together while retaining 
   expect(await runtime.accept(id, [source.id, native.id])).toMatchObject({ ok: true });
 }, 75000);
 
-it('preserves the versions and rework budget when an unrelated live output owns the same path', async () => {
-  const { runtime, id } = await fixture('collision');
-  const initial = await until(runtime, id, (s) => s.commission.status === 'awaiting_acceptance');
-  const [target, other] = initial.artifacts;
+it('does not publish a pinned draft twice when a renderer only declared the review gate', async () => {
+  const { runtime, id } = await fixture('review_gate');
+  const snapshot = await waitForDelivery(runtime, id);
+  const [source, document] = snapshot.artifacts;
+  expect(snapshot.artifacts.map((a) => a.relativePath)).toEqual(['draft.md', 'memo.docx']);
+  const renderer = snapshot.tasks.find((t) => t.id === document.taskId)!;
+  expect(renderer.inputVersions).toEqual([source.versionId]);
+  expect(renderer.outputArtifactIds).toEqual([document.id]);
+  expect(document.renderedFromVersionId).toBe(source.versionId);
+  expect(snapshot.tasks.find((t) => t.title === 'Verify downstream result')?.inputVersions).toEqual(
+    [document.versionId],
+  );
+  expect(snapshot.events.filter((e) => e.type === 'artifact_available')).toHaveLength(2);
+  expect(
+    snapshot.evidence.filter((e) => e.kind === 'review' && e.status === 'passed'),
+  ).toHaveLength(2);
+}, 45000);
+
+it('keeps the draft author from taking the downstream renderer’s reserved paths', async () => {
+  const { runtime, id, dataRoot } = await fixture('review_gate', { reserveOutputs: true });
+  const snapshot = await waitForDelivery(runtime, id);
+  const [draft, document] = snapshot.artifacts;
+  expect(snapshot.artifacts).toHaveLength(2);
+  expect(snapshot.tasks.find((t) => t.id === draft.taskId)?.outputPaths).toEqual(['draft.md']);
+  expect(document.taskId).not.toBe(draft.taskId);
+  expect(document.renderedFromVersionId).toBe(draft.versionId);
+  expect(
+    snapshot.evidence
+      .filter((e) => e.taskId === draft.taskId && e.kind === 'tool' && e.status === 'passed')
+      .map((e) => JSON.parse(e.detail).name),
+  ).toEqual(['workspace_write']);
+  await runtime.close();
+  const store = new RuntimeStore(dataRoot);
+  try {
+    const calls = store.recentTaskCalls(id, draft.taskId);
+    expect(
+      calls.some(
+        (c) =>
+          c.request.name === 'render_source' &&
+          (c.result as { code?: string })?.code === 'OUTPUT_PATH_RESERVED',
+      ),
+    ).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.request.name === 'workspace_write' &&
+          (c.result as { code?: string })?.code === 'OUTPUT_PATH_RESERVED',
+      ),
+    ).toBe(true);
+  } finally {
+    store.close();
+  }
+}, 40000);
+
+it('returns the same version when a task retries an identical publication', async () => {
+  const { runtime, id } = await fixture('retry_publication');
+  const snapshot = await waitForDelivery(runtime, id);
+  expect(snapshot.artifacts).toHaveLength(1);
+  expect(snapshot.events.filter((e) => e.type === 'artifact_available')).toHaveLength(1);
+});
+
+it('forwards an unchanged pinned file without claiming a second version after restart', async () => {
+  const { runtime, id, openRuntime } = await fixture('relay');
+  const snapshot = await waitForDelivery(runtime, id);
+  expect(snapshot.artifacts).toHaveLength(1);
+  const [original] = snapshot.artifacts;
+  expect(snapshot.tasks.find((t) => t.title === 'Create real file')?.id).toBe(original.taskId);
+  const reviews = snapshot.evidence.filter((e) => e.kind === 'review' && e.status === 'passed');
+  expect(reviews).toHaveLength(2);
+  expect(new Set(reviews.map((e) => e.taskId)).size).toBe(2);
+  for (const proof of reviews) expect(proof.artifactVersionIds).toEqual([original.versionId]);
+  await runtime.close();
+  const resumed = openRuntime();
+  expect((await resumed.accept(id, [original.id])).ok).toBe(true);
+  expect((await resumed.snapshot(id)).commission.status).toBe('accepted');
+});
+
+it('cannot turn the original author into the reviewer by forwarding a version', async () => {
+  const { runtime, id } = await fixture('relay', { swapConsumerRoles: true });
+  const snapshot = await until(
+    runtime,
+    id,
+    (s) => s.requests.length > 0 || ['paused', 'awaiting_acceptance'].includes(s.commission.status),
+  );
+  expect(snapshot.requests[0]?.detail).toMatch(/cannot review their own work/);
+  expect(snapshot.artifacts).toHaveLength(1);
+  expect(snapshot.tasks.find((t) => t.title === 'Verify downstream result')?.attempts).toBe(0);
+  expect(snapshot.evidence.filter((e) => e.kind === 'review')).toHaveLength(1);
+});
+
+it.each(['collision', 'relay_conflict'] as const)(
+  'rejects unpinned or conflicting ownership without integrating the second output (%s)',
+  async (mode) => {
+    const { runtime, id, workspace } = await fixture(mode, { maxSteps: 15 });
+    const snapshot = await until(
+      runtime,
+      id,
+      (s) =>
+        s.requests.length > 0 || ['paused', 'awaiting_acceptance'].includes(s.commission.status),
+    );
+    expect(snapshot.requests[0]?.detail).toBe('ARTIFACT_PATH_CONFLICT');
+    expect(snapshot.artifacts).toHaveLength(1);
+    expect(
+      snapshot.tasks.find((t) => t.title === 'Build downstream result')?.outputArtifactIds,
+    ).toEqual([]);
+    expect(await readFile(join(workspace.workPath, 'result.txt'), 'utf8')).toBe('verified result');
+  },
+);
+
+it('preserves legacy colliding versions but blocks ambiguous acceptance, export and rework', async () => {
+  const { runtime: original, id, dataRoot, openRuntime } = await fixture('targeted');
+  const saved = await waitForDelivery(original, id);
+  await original.close();
+  const target = saved.artifacts.find((a) => a.relativePath === 'result.txt')!;
+  const other = saved.artifacts.find((a) => a.relativePath === 'derived.txt')!;
+  other.relativePath = target.relativePath;
+  const store = new RuntimeStore(dataRoot);
+  try {
+    store.save(saved);
+  } finally {
+    store.close();
+  }
+  const runtime = openRuntime();
+  const initial = await runtime.snapshot(id);
   expect(target.relativePath).toBe(other.relativePath);
   expect(target.taskId).not.toBe(other.taskId);
   expect(target.sha256).toBe(other.sha256);
+  expect(await runtime.accept(id, [target.id])).toMatchObject({ ok: false, code: 'path_conflict' });
+  expect(await runtime.exportWorkspace(id, join(dataRoot, 'ambiguous-export'))).toMatchObject({
+    ok: false,
+    code: 'path_conflict',
+  });
   expect(
     await runtime.requestArtifactRework({
       commissionId: id,
@@ -838,6 +1055,8 @@ it('preserves the versions and rework budget when an unrelated live output owns 
   expect(unchanged.lastSequence).toBe(initial.lastSequence);
   expect(unchanged.artifacts).toEqual(initial.artifacts);
   expect(unchanged.commission.status).toBe('awaiting_acceptance');
+  const sibling = initial.artifacts.find((a) => a.relativePath === 'sibling.txt')!;
+  expect((await runtime.accept(id, [sibling.id])).ok).toBe(true);
 });
 
 it('relocates an affected consumer to a downstream author retry after independent review rejects the first replacement', async () => {
@@ -961,6 +1180,33 @@ it('creates linked rework, keeps failed review history, and verifies the replace
     (await runtime.artifact(snapshot.artifacts.find((a) => a.validity === 'current')!.id)).content,
   ).toBe('verified result');
 });
+it('hands the reviewed replacement to a queued consumer after automatic rework', async () => {
+  const { runtime, id } = await fixture('rework_chain');
+  const snapshot = await until(
+    runtime,
+    id,
+    (s) =>
+      s.commission.status === 'awaiting_acceptance' ||
+      s.tasks.some((task) => task.status === 'passed' && task.title.startsWith('Rework:')),
+  );
+  const original = snapshot.artifacts.find((a) => a.validity === 'stale')!;
+  const replacement = snapshot.artifacts.find(
+    (a) => a.validity === 'current' && a.relativePath === 'result.txt',
+  )!;
+  const consumer = snapshot.tasks.find((t) => t.title === 'Build downstream result')!;
+  expect(consumer.dependencies).toContain(replacement.taskId);
+  expect(consumer.dependencies).not.toContain(original.taskId);
+  const delivered = await until(runtime, id, (s) => s.commission.status === 'awaiting_acceptance');
+  const notes = delivered.artifacts.find((a) => a.relativePath === 'notes.txt')!;
+  expect(notes.previousVersionId).toBeUndefined();
+  const versions = [replacement.versionId, notes.versionId];
+  expect(delivered.tasks.find((t) => t.id === consumer.id)?.inputVersions).toEqual(versions);
+  expect(delivered.artifacts.find((a) => a.relativePath === 'derived.txt')?.inputVersions).toEqual(
+    versions,
+  );
+  expect(replacement.previousVersionId).toBe(original.versionId);
+});
+
 it('keeps a review unable to verify when evidence only lists a directory', async () => {
   const { runtime, id } = await fixture('weak');
   const snapshot = await until(runtime, id, (s) =>

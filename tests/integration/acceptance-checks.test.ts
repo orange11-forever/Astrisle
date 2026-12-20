@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createExecutor } from '../../packages/executor/src/index';
-import { checkContext, checkDeliverables } from '../acceptance/checks';
-import { checkSchema } from '../acceptance/schema';
+import { checkContext, checkDeliverables, checkPreservedFiles } from '../acceptance/checks';
+import { checkSchema, scenarioSchema } from '../acceptance/schema';
 import { parseAcceptanceArgs, providerFromEnvironment } from '../acceptance/config';
 import { sanitize } from '../acceptance/report';
 
@@ -20,6 +20,61 @@ async function setup() {
   const signal = new AbortController().signal;
   return { root, executor, signal, projectRoot: process.cwd(), allowProcess: true };
 }
+it('compares only declared originals and rejects missing, inherited or invalid hashes', () => {
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  const before = { kept: a, replaced: a, removed: a, malformed: 'broken', unrelated: a };
+  const after = Object.assign(Object.create({ inherited: a }), {
+    kept: a,
+    replaced: b,
+    added: a,
+    malformed: 'broken',
+    unrelated: b,
+  });
+  const paths = ['kept', 'replaced', 'removed', 'added', 'absent', 'malformed', 'inherited'];
+  const results = checkPreservedFiles({ ...before, inherited: a }, after, paths);
+  expect(results.map(({ name, status }) => [name, status])).toEqual([
+    ['preserved:kept', 'passed'],
+    ['preserved:replaced', 'failed'],
+    ['preserved:removed', 'failed'],
+    ['preserved:added', 'failed'],
+    ['preserved:absent', 'failed'],
+    ['preserved:malformed', 'failed'],
+    ['preserved:inherited', 'failed'],
+  ]);
+});
+
+it('allows preservation only for relative files after the first stage', () => {
+  const stage = {
+    goal: 'Export',
+    criteria: ['readable'],
+    checks: [{ kind: 'text', path: 'a', equals: 'x' }],
+  };
+  const parse = (paths: string[], first = false) => {
+    const protectedStage = { ...stage, preserveFromPrevious: paths };
+    return scenarioSchema.safeParse({
+      id: 'copies',
+      title: 'Copies',
+      stages: first ? [protectedStage] : [stage, protectedStage],
+    }).success;
+  };
+  expect(parse(['folder/original.docx'])).toBe(true);
+  expect(parse(['folder/original.docx'], true)).toBe(false);
+  expect(parse(['../other.docx'])).toBe(false);
+  expect(parse([])).toBe(false);
+});
+
+it('protects all five originals when publishing revised Office files', () => {
+  const second = scenarios.find((s) => s.id === 'source-publishing')!.stages[1];
+  expect(second.preserveFromPrevious?.slice().sort()).toEqual([
+    'brief.docx',
+    'brief.md',
+    'budget.csv',
+    'budget.xlsx',
+    'deck.pptx',
+  ]);
+});
+
 it('executes candidate Node output with bounded processes and independent expectations', async () => {
   const options = await setup();
   await writeFile(join(options.root, 'result.mjs'), 'console.log(JSON.stringify({total: 42}))');

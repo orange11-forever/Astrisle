@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import type { ErrorInfo, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, RoundedBox } from './scene-primitives';
 import * as THREE from 'three';
@@ -208,6 +208,8 @@ function Label({
   characterId,
   taskId,
   title,
+  nameplate,
+  home,
 }: {
   position: V3;
   children: ReactNode;
@@ -215,16 +217,20 @@ function Label({
   characterId: CharacterId;
   taskId?: string;
   title?: string;
+  nameplate: RefObject<HTMLButtonElement | null>;
+  home: GroundPoint;
 }) {
   const portal = useContext(LabelPortal);
   return (
     <Html portal={portal} position={position} center zIndexRange={[4, 0]}>
       <button
+        ref={nameplate}
         className="scene-label"
         title={title}
         onClick={onClick}
         data-character-id={characterId}
         data-task-id={taskId}
+        data-home-target={home.join(',')}
       >
         {children}
       </button>
@@ -435,6 +441,7 @@ function Avatar({
   const seatPivot = useRef<THREE.Group>(null);
   const seatOffset = useRef<THREE.Group>(null);
   const labelRoot = useRef<THREE.Group>(null);
+  const nameplate = useRef<HTMLButtonElement>(null);
   const activity = useSceneActivity();
   const walker = useRef<ReturnType<typeof createWalker> | null>(null);
   const walkerLife = useRef<LeisureWorld | null>(null);
@@ -472,9 +479,11 @@ function Avatar({
       reservations: life.reservations,
     });
     const facility = leisure.facility ? FACILITIES[leisure.facility] : undefined;
+    const walkingTarget = facility?.approach ?? target;
+    const wandering = roaming && !facility;
     const state = advanceWalker(walker.current, delta, {
-      roaming: roaming && !facility,
-      target: facility?.approach ?? target,
+      roaming: wandering,
+      target: walkingTarget,
       reduced,
       active: activity,
       preview,
@@ -542,7 +551,21 @@ function Avatar({
     root.current.userData.working = working;
     root.current.userData.thinking = waitingOnModel && working;
     root.current.userData.sheltering = sheltering;
-    root.current.userData.shelterFacility = sheltering ? leisure.facility : undefined;
+    const shelterFacility = sheltering ? leisure.facility : undefined;
+    root.current.userData.shelterFacility = shelterFacility;
+    // Expose the live movement target and reservation on the projected nameplate without rerendering.
+    const button = nameplate.current;
+    if (button) {
+      const destination = wandering ? undefined : walkingTarget.join(',');
+      if (button.dataset.sceneTarget !== destination) {
+        if (destination === undefined) delete button.dataset.sceneTarget;
+        else button.dataset.sceneTarget = destination;
+      }
+      if (button.dataset.shelterFacility !== shelterFacility) {
+        if (shelterFacility === undefined) delete button.dataset.shelterFacility;
+        else button.dataset.shelterFacility = shelterFacility;
+      }
+    }
     const visit = state.harborVisit;
     root.current.userData.harborStage = visit?.stage;
     const walkingLabel = !visit
@@ -615,6 +638,8 @@ function Avatar({
             characterId={id}
             taskId={task?.id}
             title={dialogueAvailable ? `与${profile.displayName}对话` : undefined}
+            nameplate={nameplate}
+            home={home}
           >
             <b>{profile.displayName}</b>
             <span>

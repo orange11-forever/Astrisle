@@ -88,6 +88,7 @@ import {
 import { recoverRuntimeState, requireCallReconciliation } from './runtime-recovery';
 import { RuntimeBudgetClock } from './runtime-budget-clock';
 import { runCommissionPlanner } from './runtime-planner';
+import { dependencyArtifacts, hasAmbiguousOutputs, otherTaskOutputs } from './artifact-outputs';
 import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
 export interface RuntimeService {
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
@@ -402,7 +403,10 @@ class Runtime implements RuntimeService {
     this.dailyNews.ackTaskCleanup(workspaceId);
   }
   async exportWorkspace(id: string, destination: string): Promise<CommandResult> {
-    await exportWorkspaceStorage(this.store.get(id).workspace, destination);
+    const snapshot = this.store.get(id);
+    if (hasAmbiguousOutputs(snapshot))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再导出项目。', 'path_conflict');
+    await exportWorkspaceStorage(snapshot.workspace, destination);
     return result(true, '项目候选版本已导出到新目录');
   }
   async exportSourceArtifact(
@@ -771,10 +775,7 @@ class Runtime implements RuntimeService {
             task.error !== webSourcesUnverified
           )
             continue;
-          const inputs = s.artifacts.filter(
-            (artifact) =>
-              artifact.validity === 'current' && task.dependencies.includes(artifact.taskId),
-          );
+          const inputs = dependencyArtifacts(s, task);
           if (
             !inputs.some((artifact) => artifact.webSources?.length) ||
             inputs.length !== task.inputVersions.length ||
@@ -1063,6 +1064,8 @@ class Runtime implements RuntimeService {
     const artifact = s.artifacts.find((a) => a.id === input.artifactId);
     if (artifact?.versionId !== input.versionId || artifact.validity !== 'current')
       return result(false, 'The selected artifact version is no longer current', 'stale_version');
+    if (hasAmbiguousOutputs(s, [artifact.id]))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再提出返工。', 'path_conflict');
     if (s.commission.acceptedArtifactIds.includes(artifact.id))
       return result(false, 'The selected artifact has already been accepted', 'artifact_accepted');
     if (['accepted', 'cancelled', 'failed'].includes(s.commission.status))
@@ -1121,6 +1124,8 @@ class Runtime implements RuntimeService {
   }
   async accept(id: string, artifactIds: string[]): Promise<CommandResult> {
     const s = this.store.get(id);
+    if (hasAmbiguousOutputs(s, artifactIds))
+      return result(false, '同一路径存在多份当前成果，请先核对版本，再验收。', 'path_conflict');
     if (
       !artifactIds.length ||
       artifactIds.some((id) => !s.artifacts.some((a) => a.id === id && a.validity === 'current'))
@@ -1149,6 +1154,8 @@ class Runtime implements RuntimeService {
     const response = this.store.transaction(() => {
       // Revalidation and acceptance share the same SQLite write lock.
       const latest = this.store.get(id);
+      if (hasAmbiguousOutputs(latest, artifactIds))
+        return result(false, '同一路径存在多份当前成果，请先核对版本，再验收。', 'path_conflict');
       if (latest.commission.revision !== s.commission.revision)
         return result(
           false,
@@ -1424,11 +1431,11 @@ class Runtime implements RuntimeService {
             { taskId },
           );
       } catch (e) {
-        if (
-          e instanceof OutcomeUnknownError &&
-          this.store.get(id).tasks.find((t) => t.id === taskId)?.error === 'outcome_unknown'
-        )
-          return;
+        const failed = this.store.get(id).tasks.find((t) => t.id === taskId);
+        if (e instanceof OutcomeUnknownError && failed?.error === 'outcome_unknown') return;
+        // An upstream rejection can supersede a consumer while its model is responding.
+        // Preserve the old call receipt without pausing the replacement or reviving the old task.
+        if (failed?.status === 'rework_required' && !(e instanceof OutcomeUnknownError)) return;
         this.change(
           id,
           signal.aborted ? 'task_stopped' : 'task_failed',
@@ -1471,11 +1478,8 @@ class Runtime implements RuntimeService {
           }));
     const reworkBase = reworkOutputs.find((a) => a.id === task.artifactRework?.artifactId);
     if (task.artifactRework && !reworkBase) throw new Error('Previous rework version is missing');
-    const inputs = initial.artifacts.filter(
-      (a) =>
-        a.validity === 'current' &&
-        task.dependencies.includes(a.taskId) &&
-        !reworkOutputs.some((output) => output.relativePath === a.relativePath),
+    const inputs = dependencyArtifacts(initial, task).filter(
+      (a) => !reworkOutputs.some((output) => output.relativePath === a.relativePath),
     );
     const pin = async (a: Artifact) => {
       const path = resolve(workPath, a.relativePath);
@@ -1549,7 +1553,7 @@ class Runtime implements RuntimeService {
     const messages: Message[] = [
       {
         role: 'system',
-        content: `You are ${task.agentId}, carrying out your assigned task in an isolated task workspace. The task description and criterionIds define your scope; the overall project goal is context, not an instruction to perform other partners' tasks. Only create and publish files owned by this task. Use registered tools. All paths are relative to your workspace. Do not claim execution or tests without tool output. Publish all final files with submit_artifact, then call complete_task once the handoff is ready. Before using render_source, publish the source or use the exact published input supplied by your dependency. For a targeted replacement, publish the selected file and the specifically listed regenerated files. Remove temporary changes before completion. A reviewer must inspect every pinned input version with workspace_read or inspect_delivery, then perform applicable checks and submit_review with the real evidence IDs and every input version ID. Pass only expectedReviewVersionIds in submit_review.versionIds. Process output alone does not establish which file version was inspected. Insufficient evidence is unable_to_verify. Never approve your own work. User rejections must be respected. Tools may not access runtime state files. ${skillInstructions} ${webInstructions}`,
+        content: `You are ${task.agentId}, carrying out your assigned task in an isolated task workspace. The task description and criterionIds define your scope; the overall project goal is context, not an instruction to perform other partners' tasks. Only create or publish outputs assigned to your task. Never write, render, or claim paths listed in outputsAssignedToOtherTasks. Use registered tools. All paths are relative to your workspace. Do not claim execution or tests without tool output. Publish your own outputs with submit_artifact, then call complete_task. If assigned just the sources, stop after publishing the sources. The downstream task will render the final files. Never republish pinned inputs. Before using render_source, publish the source or use the exact published input supplied by your dependency. For a targeted replacement, publish the selected file and the specifically listed regenerated files. Remove temporary changes before completion. A reviewer must inspect every pinned input version with workspace_read or inspect_delivery, then perform applicable checks and submit_review with the real evidence IDs and every input version ID. Pass only expectedReviewVersionIds in submit_review.versionIds. Process output alone does not establish which file version was inspected. Insufficient evidence is unable_to_verify. Never approve your own work. User rejections must be respected. Tools may not access runtime state files. ${skillInstructions} ${webInstructions}`,
       },
       {
         role: 'user',
@@ -1564,6 +1568,9 @@ class Runtime implements RuntimeService {
           activeGitHubSkills: appliedSkills.length ? appliedSkills : undefined,
           criteria: initial.commission.criteria,
           task,
+          ...(task.kind !== 'review' && {
+            outputsAssignedToOtherTasks: otherTaskOutputs(initial, task).slice(0, 64),
+          }),
           environment: {
             ...executionEnvironment(
               initial.commission.scope,

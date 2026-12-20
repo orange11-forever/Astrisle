@@ -50,6 +50,26 @@ export async function fileHashes(root: string): Promise<Record<string, string>> 
   await visit(root, '');
   return hashes;
 }
+export function checkPreservedFiles(
+  before: Record<string, string>,
+  after: Record<string, string>,
+  paths: readonly string[],
+): CheckRecord[] {
+  return paths.map((path) => {
+    const name = `preserved:${path}`;
+    for (const [stage, hashes] of [
+      ['previous', before],
+      ['current', after],
+    ] as const) {
+      if (!Object.hasOwn(hashes, path) || !/^[a-f0-9]{64}$/.test(hashes[path]))
+        return { name, status: 'failed', detail: `Missing or invalid ${stage} export hash` };
+    }
+    return before[path] === after[path]
+      ? { name, status: 'passed', detail: 'Matches previous export byte for byte' }
+      : { name, status: 'failed', detail: 'File changed since previous export' };
+  });
+}
+
 export async function checkDeliverables(options: {
   checks: DeliverableCheck[];
   root: string;

@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import type { ProjectSnapshot, Task } from '../../contracts/src/index';
 import { invalidateLineage } from '../../domain/src/index';
-import { scheduleArtifactRework } from './artifact-rework';
+import { freshTask, scheduleArtifactRework } from './artifact-rework';
+import { dependencyArtifacts, selfReviewsOutput } from './artifact-outputs';
 import { hasReviewedWebSources } from './web-research';
 import {
   artifactInspectionTools,
   computePinnedHashes,
   now,
+  safelyInterruptibleCalls,
   webSourcesUnverified,
   type RuntimeContext,
 } from './runtime-helpers';
@@ -22,20 +25,28 @@ export async function executeReviewSubmission(
   if (task.kind !== 'review') throw new Error('Only review tasks can submit_review');
   const versions = args.versionIds as string[],
     evidenceIds = args.evidenceIds as string[];
-  const authors = s.tasks.filter((t) => task.dependencies.includes(t.id) && t.kind !== 'review');
-  if (authors.some((t) => t.agentId === task.agentId))
+  const producers = s.tasks.filter((t) => task.dependencies.includes(t.id) && t.kind !== 'review');
+  const reviewArtifacts = dependencyArtifacts(s, task);
+  const authors = s.tasks.filter((t) => reviewArtifacts.some((a) => a.taskId === t.id));
+  if (
+    producers.some((t) => t.agentId === task.agentId) ||
+    selfReviewsOutput(s, task, reviewArtifacts)
+  )
     throw new Error('An author cannot review their own work');
-  const expected = s.artifacts
-    .filter((a) => authors.some((t) => t.id === a.taskId) && a.validity === 'current')
-    .map((a) => a.versionId);
+  const expected = reviewArtifacts.map((a) => a.versionId);
   let verdict = String(args.verdict);
-  const reviewArtifacts = s.artifacts.filter((a) => expected.includes(a.versionId));
   const decisionHashes = workPath ? await computePinnedHashes(workPath, reviewArtifacts) : {};
   const latest = ctx.store.get(id);
   const latestTask = latest.tasks.find((t) => t.id === taskId);
-  const latestVersions = latest.artifacts
-    .filter((a) => a.validity === 'current' && latestTask?.dependencies.includes(a.taskId))
-    .map((a) => a.versionId);
+  if (latestTask?.status === 'rework_required')
+    return {
+      ok: false,
+      code: 'REVIEW_SUPERSEDED',
+      output: 'A newer version requires a fresh review',
+    };
+  const latestVersions = latestTask
+    ? dependencyArtifacts(latest, latestTask).map((a) => a.versionId)
+    : [];
   const unchanged =
     latest.commission.revision === s.commission.revision &&
     latestTask?.status === 'running' &&
@@ -138,13 +149,13 @@ export async function executeReviewSubmission(
       if (verdict === 'pass') {
         t.status = 'passed';
         t.step = 'Independent review passed';
-        for (const author of authors) {
+        for (const author of producers) {
           const a = s.tasks.find((t) => t.id === author.id)!;
           if (a.status === 'awaiting_review') a.status = 'passed';
         }
       } else if (verdict === 'changes_requested') {
         const previous = s.events.filter((e) => e.type === 'rework_created').length;
-        if (previous >= s.commission.budget.maxRework) {
+        if (previous + authors.length > s.commission.budget.maxRework) {
           t.status = 'failed';
           t.error = 'rework_budget_exhausted';
           s.commission.status = 'paused';
@@ -193,53 +204,7 @@ export async function executeReviewSubmission(
               : 'Resolve affected task requests before reworking';
           return;
         }
-        t.status = 'queued';
-        for (const author of authors) {
-          const old = s.tasks.find((t) => t.id === author.id)!;
-          const outputs = s.artifacts.filter((artifact) => artifact.taskId === old.id);
-          const preserveFamily =
-            old.replacesTaskId ||
-            outputs.some(
-              (artifact) => artifact.validity === 'current' && artifact.webSources?.length,
-            );
-          old.status = 'rework_required';
-          invalidateLineage(
-            s,
-            outputs.map((artifact) => artifact.versionId),
-          );
-          const rework = {
-            ...structuredClone(old),
-            id: randomUUID(),
-            ...(preserveFamily && { replacesTaskId: old.id }),
-            kind: old.kind === 'office' ? ('implement' as const) : old.kind,
-            title: `Rework: ${old.title}`,
-            description: `${old.description}\nReview feedback: ${String(args.summary)}\nReworks task ${old.id}`,
-            status: 'queued' as const,
-            outputArtifactIds: [],
-            inputVersions: [],
-            attempts: 0,
-            step: 'Rework requested',
-            createdAt: now(),
-            updatedAt: now(),
-          };
-          s.tasks.push(rework);
-          for (const dependent of s.tasks) {
-            if (
-              !dependent.dependencies.includes(old.id) ||
-              (dependent.id !== t.id &&
-                (!preserveFamily || !['queued', 'waiting_dependency'].includes(dependent.status)))
-            )
-              continue;
-            dependent.dependencies = dependent.dependencies.map((dep) =>
-              dep === old.id ? rework.id : dep,
-            );
-            if (dependent.dependencyKinds?.[old.id]) {
-              dependent.dependencyKinds[rework.id] = dependent.dependencyKinds[old.id];
-              delete dependent.dependencyKinds[old.id];
-            }
-          }
-          ctx.event(s, 'rework_created', `Linked ${rework.id} to ${old.id}`, rework);
-        }
+        scheduleReviewCorrections(ctx, s, t, authors, String(args.summary));
       } else {
         t.status = 'failed';
         t.step = retryableSourceReview
@@ -260,4 +225,99 @@ export async function executeReviewSubmission(
     ok: true,
     verdict,
   };
+}
+
+// A downstream producer may have consumed an artifact before the source review.
+// A started consumer needs a fresh workspace and baseline. Untouched tasks keep their IDs.
+function scheduleReviewCorrections(
+  ctx: RuntimeContext,
+  snapshot: ProjectSnapshot,
+  reviewer: Task,
+  authors: Task[],
+  feedback: string,
+) {
+  const rejected = new Set(authors.map((a) => a.id));
+  const affected = new Set(rejected);
+  const active = snapshot.tasks.filter((t) => !['rework_required', 'cancelled'].includes(t.status));
+  // Compute the entire replacement graph before changing any edge. A joint review
+  // can reject two tasks where one depends on the other, in either array order.
+  for (const id of affected) {
+    for (const task of active) {
+      if (task.id !== reviewer.id && task.attempts > 0 && task.dependencies.includes(id))
+        affected.add(task.id);
+    }
+  }
+  const pending = snapshot.requests.some(
+    (r) => r.taskId && affected.has(r.taskId) && r.status === 'open',
+  );
+  const unresolved = ctx.store
+    .unknownCalls()
+    .some(
+      (c) =>
+        c.projectId === snapshot.commission.id &&
+        c.taskId &&
+        affected.has(c.taskId) &&
+        !safelyInterruptibleCalls.has(c.request.kind ?? ''),
+    );
+  reviewer.status = 'queued';
+  if (pending || unresolved) {
+    snapshot.commission.status = 'paused';
+    snapshot.commission.summary =
+      'Resolve affected task requests and verify outstanding tool results before retrying review';
+    return;
+  }
+
+  const replaced = new Map<string, Task>();
+  const invalid = snapshot.artifacts.filter(
+    (a) => affected.has(a.taskId) && a.validity === 'current',
+  );
+  for (const old of active) {
+    if (!affected.has(old.id)) continue;
+    const fresh = freshTask(old, now());
+    const outputs = invalid.filter((a) => a.taskId === old.id);
+    // A consumer may have published only part of its output before upstream rejection.
+    // Require those paths again, but keep the remaining planned files publishable.
+    if (
+      old.kind !== 'review' &&
+      (!old.replacesTaskId || old.rejectedVersionIds) &&
+      !outputs.some((a) => a.webSources?.length)
+    ) {
+      fresh.rejectedVersionIds = outputs.map((a) => a.versionId);
+    }
+    if (rejected.has(old.id)) {
+      fresh.title = `Rework: ${old.title}`;
+      fresh.description = `${old.description}\nReview feedback: ${feedback}\nReworks task ${old.id}`;
+      fresh.step = 'Rework requested';
+    }
+    old.status = 'rework_required';
+    old.updatedAt = fresh.createdAt;
+    replaced.set(old.id, fresh);
+  }
+  invalidateLineage(
+    snapshot,
+    invalid.map((a) => a.versionId),
+  );
+  const current = new Set(
+    snapshot.artifacts.filter((a) => a.validity === 'current').map((a) => a.id),
+  );
+  snapshot.commission.acceptedArtifactIds = snapshot.commission.acceptedArtifactIds.filter((id) =>
+    current.has(id),
+  );
+  for (const task of active) {
+    const next = replaced.get(task.id) ?? task;
+    next.dependencies = next.dependencies.map((id) => {
+      const target = replaced.get(id);
+      if (!target) return id;
+      if (next.dependencyKinds?.[id]) {
+        next.dependencyKinds[target.id] = next.dependencyKinds[id];
+        delete next.dependencyKinds[id];
+      }
+      return target.id;
+    });
+  }
+  snapshot.tasks.push(...replaced.values());
+  for (const [id, task] of replaced) {
+    const type = rejected.has(id) ? 'rework_created' : 'dependent_requeued';
+    ctx.event(snapshot, type, `Linked ${task.id} to ${id}`, task);
+  }
 }

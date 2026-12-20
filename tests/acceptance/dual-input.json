@@ -1,0 +1,27 @@
+{
+  "id": "dual-input",
+  "title": "分别汇总订单与退款并计算净收入",
+  "seed": {
+    "orders.json": "[{\"id\":\"O-1\",\"amount\":70},{\"id\":\"O-2\",\"amount\":50}]",
+    "refunds.json": "[{\"orderId\":\"O-1\",\"amount\":10},{\"orderId\":\"O-2\",\"amount\":10}]"
+  },
+  "stages": [
+    {
+      "goal": "Have two different partners read the synthetic orders.json and refunds.json separately, sum their amounts, and publish income.json ({income}) and refund.json ({refund}). A downstream task must use workspace_read to read both pinned published summary files, subtract refunds from income, and publish net.json ({income,refund,net}). Independently review each authored file against the transaction amounts and verify the subtraction. Preserve the original input files. Use only file tools.",
+      "criteria": [
+        "income.json contains the sum of all order amounts",
+        "refund.json contains the sum of all refund amounts, as a positive total",
+        "net.json contains the totals from the two published summaries and their difference"
+      ],
+      "checks": [
+        { "kind": "json", "path": "income.json", "equals": { "income": 120 } },
+        { "kind": "json", "path": "refund.json", "equals": { "refund": 20 } },
+        {
+          "kind": "json",
+          "path": "net.json",
+          "equals": { "income": 120, "refund": 20, "net": 100 }
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeReviewGateDependencies } from '../../domain/src/index';
 import {
   agents,
   interruptedTitle,
@@ -36,6 +37,44 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
       }
       continue;
     }
+    let restoredGates = false;
+    if (['active', 'paused'].includes(snapshot.commission.status)) {
+      const findTask = (id: string) =>
+        snapshot.tasks.find(
+          (task) => task.id === id && !['cancelled', 'rework_required'].includes(task.status),
+        );
+      for (const task of snapshot.tasks) {
+        // A saved task workspace or receipt may have been created with different inputs.
+        // Only repair a consumer that has never started; keep interrupted recovery intact.
+        if (
+          !['queued', 'waiting_dependency'].includes(task.status) ||
+          task.attempts !== 0 ||
+          task.inputVersions.length ||
+          task.outputArtifactIds.length ||
+          !task.dependencies.some((id) => findTask(id)?.kind === 'review') ||
+          calls.some((call) => call.taskId === task.id) ||
+          snapshot.requests.some((request) => request.taskId === task.id) ||
+          snapshot.evidence.some((evidence) => evidence.taskId === task.id) ||
+          snapshot.events.some(
+            (event) =>
+              event.taskId === task.id && ['task_started', 'task_inputs'].includes(event.type),
+          ) ||
+          ctx.store.taskPath(task.id) ||
+          ctx.store.recentTaskCalls(snapshot.commission.id, task.id).length ||
+          ctx.store.taskGitHubSkillCalls(snapshot.commission.id, task.id).length
+        )
+          continue;
+        if (normalizeReviewGateDependencies(task, findTask)) {
+          restoredGates = true;
+          ctx.event(
+            snapshot,
+            'review_gate_restored',
+            'Restored reviewed author inputs for an unstarted task',
+            task,
+          );
+        }
+      }
+    }
     if (
       ['active', 'cancelling'].includes(snapshot.commission.status) ||
       calls.length ||
@@ -44,9 +83,12 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
       snapshot.commission.status = 'paused';
       snapshot.commission.summary =
         'Runtime restarted. Saved actions are available; inspect any unknown outcomes before resuming.';
-      let changed = calls.some(
-        (call) => call.state === 'running' || safelyInterruptibleCalls.has(call.request.kind ?? ''),
-      );
+      let changed =
+        restoredGates ||
+        calls.some(
+          (call) =>
+            call.state === 'running' || safelyInterruptibleCalls.has(call.request.kind ?? ''),
+        );
       for (const task of snapshot.tasks) {
         const taskCalls = calls.filter((call) => call.taskId === task.id);
         const unresolved = uncertain.filter((call) => call.taskId === task.id);
@@ -122,7 +164,7 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
           else if (call.state === 'running') ctx.store.interruptCall(call.id, 'outcome_unknown');
         }
       });
-    }
+    } else if (restoredGates) ctx.store.transaction(() => ctx.store.save(snapshot));
   }
 }
 

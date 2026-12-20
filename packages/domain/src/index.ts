@@ -21,6 +21,38 @@ export function agentsFromCharacters(profiles: readonly CharacterProfile[]): Age
 
 export const agents = agentsFromCharacters(DEFAULT_CHARACTERS);
 const kinds = new Set(['investigate', 'implement', 'review', 'integrate']);
+
+type ReviewGateTask = Pick<Task, 'kind' | 'dependencies' | 'dependencyKinds'>;
+
+/** Reviews publish no artifacts; downstream consumers still need their direct authors. */
+export function normalizeReviewGateDependencies(
+  task: ReviewGateTask,
+  findTask: (id: string) => ReviewGateTask | undefined,
+): boolean {
+  const dependencies = [...new Set(task.dependencies)];
+  let changed = dependencies.length !== task.dependencies.length;
+  for (const dependency of [...dependencies]) {
+    const review = findTask(dependency);
+    if (review?.kind !== 'review') continue;
+    if (task.dependencyKinds?.[dependency] !== 'task_passed') {
+      task.dependencyKinds ??= {};
+      task.dependencyKinds[dependency] = 'task_passed';
+      changed = true;
+    }
+    if (task.kind === 'review') continue;
+    for (const key of review.dependencies) {
+      const author = findTask(key);
+      if (!author || author === task || author.kind === 'review' || dependencies.includes(key))
+        continue;
+      dependencies.push(key);
+      task.dependencyKinds![key] = 'artifact_available';
+      changed = true;
+    }
+  }
+  if (changed) task.dependencies = dependencies;
+  return changed;
+}
+
 export function validatePlan(
   value: unknown,
   criteria: Criterion[],
@@ -31,6 +63,7 @@ export function validatePlan(
   const tasks = structuredClone(value) as ModelTaskProposal[],
     ids = new Set<string>();
   const partnerIds = new Set(roster.map((agent) => agent.id));
+  const claimed = new Set<string>();
   for (const t of tasks) {
     if (
       !t ||
@@ -49,6 +82,27 @@ export function validatePlan(
       t.criterionIds.some((c) => !criteria.some((k) => k.id === c))
     )
       throw new Error('Invalid task proposal');
+    if (t.outputPaths !== undefined) {
+      if (!Array.isArray(t.outputPaths) || t.outputPaths.length > 64)
+        throw new Error('Invalid output paths');
+      if (t.kind === 'review' && t.outputPaths.length)
+        throw new Error('Review tasks must not claim output paths');
+      for (const path of t.outputPaths) {
+        if (
+          typeof path !== 'string' ||
+          path.length > 240 ||
+          /[\\:*?"<>|\x00-\x1f]/.test(path) ||
+          path.split('/').some((part) => !part || /[ .]$/.test(part))
+        )
+          throw new Error('Invalid output path. Use relative paths with forward slashes');
+        const key = path.toLowerCase();
+        if (claimed.has(key))
+          throw new Error(
+            `Output path ${path} has multiple producers. Assign it to one author only; reviews and consumers must not claim it`,
+          );
+        claimed.add(key);
+      }
+    }
     ids.add(t.key);
   }
   const visiting = new Set<string>(),
@@ -86,17 +140,17 @@ export function validatePlan(
     for (const [key, kind] of Object.entries(t.dependencyKinds ?? {}))
       if (!t.dependencies.includes(key) || !['artifact_available', 'task_passed'].includes(kind))
         throw new Error('Invalid dependency condition');
-  // A direct reviewer must be runnable while its author awaits review.
   for (const task of tasks) {
+    normalizeReviewGateDependencies(task, (key) => tasks.find((t) => t.key === key));
     if (task.kind !== 'review') continue;
-    task.dependencyKinds = { ...task.dependencyKinds };
     for (const dependency of task.dependencies) {
-      const author = tasks.find((t) => t.key === dependency)!;
-      if (author.kind !== 'review') {
-        if (author.agentId === task.agentId)
-          throw new Error('An author cannot review their own work');
-        task.dependencyKinds[dependency] = 'artifact_available';
-      }
+      const predecessor = tasks.find((t) => t.key === dependency)!;
+      if (predecessor.kind === 'review') continue;
+      // A direct reviewer must be runnable while its author awaits review.
+      if (predecessor.agentId === task.agentId)
+        throw new Error('An author cannot review their own work');
+      task.dependencyKinds ??= {};
+      task.dependencyKinds[dependency] = 'artifact_available';
     }
   }
   // A DAG can still deadlock when an author waits for a reviewed predecessor

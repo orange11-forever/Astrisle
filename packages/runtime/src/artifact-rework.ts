@@ -26,6 +26,14 @@ export function previousTaskIds(snapshot: ProjectSnapshot, task: Task): Set<stri
 }
 
 export function previousTaskOutputs(snapshot: ProjectSnapshot, task: Task): Artifact[] {
+  if (task.rejectedVersionIds) {
+    const versions = new Set(task.rejectedVersionIds);
+    const outputs = snapshot.artifacts.filter(
+      (a) => versions.has(a.versionId) && a.validity === 'stale',
+    );
+    if (outputs.length !== versions.size) throw new Error('Previous rework versions are missing');
+    return outputs;
+  }
   for (const ancestor of previousTaskIds(snapshot, task)) {
     const outputs = snapshot.artifacts.filter(
       (artifact) => artifact.taskId === ancestor && artifact.validity === 'stale',
@@ -58,6 +66,8 @@ export function scheduleArtifactRework(
       !stale.has(artifact.versionId),
   );
   const author = freshTask(originalAuthor, now);
+  // A directed correction transfers only the selected source and its same-task renders.
+  author.outputPaths = [target.relativePath, ...renders.map((a) => a.relativePath)];
   author.title = `Rework ${target.name}`;
   const rendering = renders.length
     ? ` After publishing that source, regenerate and publish these outputs with render_source: ${renders.map((a) => a.relativePath).join(', ')}.`
@@ -80,6 +90,7 @@ export function scheduleArtifactRework(
     dependencyKinds: { [author.id]: 'artifact_available' },
   };
   delete reviewer.replacesTaskId;
+  delete reviewer.outputPaths;
 
   const active = snapshot.tasks.filter(
     (task) =>
@@ -175,6 +186,12 @@ export function scheduleArtifactRework(
     }
   }
 
+  if (keepAuthor && originalAuthor.outputPaths) {
+    const transferred = new Set(author.outputPaths.map(pathComparisonKey));
+    originalAuthor.outputPaths = originalAuthor.outputPaths.filter(
+      (path) => !transferred.has(pathComparisonKey(path)),
+    );
+  }
   for (const task of snapshot.tasks) {
     if (!replacedTasks.has(task.id) || retainedReviews.has(task.id)) continue;
     task.status = 'rework_required';
@@ -194,8 +211,13 @@ export function scheduleArtifactRework(
   return { task: author };
 }
 
-function freshTask(task: Task, now: string): Task {
-  const { error: _error, artifactRework: _rework, ...copy } = structuredClone(task);
+export function freshTask(task: Task, now: string): Task {
+  const {
+    error: _error,
+    artifactRework: _rework,
+    rejectedVersionIds: _rejected,
+    ...copy
+  } = structuredClone(task);
   return {
     ...copy,
     id: randomUUID(),

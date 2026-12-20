@@ -24,6 +24,12 @@ import {
 import { artifactWebSources, canSearchWeb } from './web-research';
 import { directedReworkOutputs, pathComparisonKey, previousTaskOutputs } from './artifact-rework';
 import {
+  existingPublication,
+  otherTaskOutputs,
+  selfReviewsOutput,
+  taskOutputs,
+} from './artifact-outputs';
+import {
   artifactInspectionTools,
   computePinnedHashes,
   now,
@@ -195,6 +201,18 @@ export async function executeExecutorTool(
     );
   const source = call.args.path ?? call.args.source;
   const render = call.name === 'render_source';
+  const destination = render
+    ? call.args.output
+    : ['workspace_write', 'workspace_patch'].includes(call.name)
+      ? call.args.path
+      : undefined;
+  const outputPath =
+    typeof destination === 'string'
+      ? relative(workPath, resolve(workPath, destination)).replaceAll('\\', '/')
+      : undefined;
+  const reserved =
+    outputPath &&
+    otherTaskOutputs(s, task).some((p) => p.toLowerCase() === outputPath.toLowerCase());
   const inputs = s.artifacts.filter((a) => task.inputVersions.includes(a.versionId));
   const pinned =
     task.kind === 'review'
@@ -208,6 +226,21 @@ export async function executeExecutorTool(
           )
         : [];
   const before = await computePinnedHashes(workPath, pinned);
+  // A review can supersede this task during the asynchronous file checks.
+  // Recheck at the last synchronous boundary before registering any tool effect.
+  signal.throwIfAborted();
+  const latest = ctx.store.get(id);
+  const active = latest.tasks.find((candidate) => candidate.id === taskId);
+  if (
+    active?.status !== 'running' ||
+    latest.commission.revision !== s.commission.revision ||
+    task.inputVersions.some(
+      (version) =>
+        !active.inputVersions.includes(version) ||
+        !latest.artifacts.some((a) => a.versionId === version && a.validity === 'current'),
+    )
+  )
+    throw new Error('Task or pinned input changed before tool execution');
   const persistedArgs = redactValue(call.args, ctx.extraSecrets());
   ctx.store.startCall(runId, id, taskId, {
     kind: 'tool',
@@ -226,8 +259,14 @@ export async function executeExecutorTool(
   );
   let output;
   try {
-    output =
-      render && pinned.length !== 1
+    output = reserved
+      ? {
+          ok: false,
+          code: 'OUTPUT_PATH_RESERVED',
+          output:
+            'Another task owns this output path. Leave it to that task. Publish just your assigned files, then complete_task.',
+        }
+      : render && pinned.length !== 1
         ? {
             ok: false,
             code: 'RENDER_SOURCE_NOT_PINNED',
@@ -410,18 +449,11 @@ export async function executeRuntimeTool(
     const priorPublication = s.artifacts
       .filter((a) => a.taskId === taskId && pathComparisonKey(a.relativePath) === relativePathKey)
       .at(-1);
-    if ((task.artifactRework || replacementPaths.length) && !previousVersion)
-      throw new Error('Only the previous artifact output paths may be published during rework');
     if (
-      task.replacesTaskId &&
-      s.artifacts.some(
-        (a) =>
-          a.validity === 'current' &&
-          a.taskId !== taskId &&
-          pathComparisonKey(a.relativePath) === pathComparisonKey(relativePath),
-      )
+      (task.artifactRework || (!task.rejectedVersionIds && replacementPaths.length)) &&
+      !previousVersion
     )
-      throw new Error('The output path belongs to a different current artifact');
+      throw new Error('Only the previous artifact output paths may be published during rework');
     const renderEvidence = renderedPublication(s, taskId, workPath, relativePath);
     if (renderEvidence === null)
       throw new Error(
@@ -481,6 +513,54 @@ export async function executeRuntimeTool(
       artifact.inputVersions = [...new Set([...artifact.inputVersions, renderedSource.versionId])];
     }
     if (webSources.length) artifact.webSources = webSources;
+    const latest = ctx.store.get(id);
+    const currentTask = latest.tasks.find((t) => t.id === taskId);
+    if (currentTask?.status !== 'running' || latest.commission.revision !== s.commission.revision)
+      throw new Error('Task changed before publication');
+    const key = pathComparisonKey(artifact.relativePath);
+    const existing = existingPublication(
+      latest,
+      currentTask,
+      artifact,
+      Boolean(previousVersion || task.artifactRework),
+    );
+    if (
+      existing === 'conflict' ||
+      (!existing &&
+        otherTaskOutputs(latest, currentTask).some(
+          (path) => path.toLowerCase() === artifact.relativePath.toLowerCase(),
+        ))
+    )
+      return {
+        ok: false,
+        code: 'ARTIFACT_PATH_CONFLICT',
+        output:
+          'This path already belongs to another current deliverable. Do not overwrite it. Use a pinned original directly or publish your own work at a distinct path.',
+      };
+    if (existing) {
+      if (
+        existing.taskId !== taskId &&
+        !currentTask.outputArtifactIds.includes(existing.id) &&
+        !latest.artifacts.some((a) => a.taskId === taskId && a.validity === 'current')
+      ) {
+        ctx.change(
+          id,
+          'artifact_reused',
+          `Reused ${existing.relativePath}`,
+          (snapshot) => {
+            snapshot.tasks.find((t) => t.id === taskId)!.outputArtifactIds.push(existing.id);
+          },
+          { taskId, artifactVersionId: existing.versionId },
+        );
+      }
+      return {
+        ok: true,
+        reused: true,
+        artifactId: existing.id,
+        versionId: existing.versionId,
+        output: 'Use the original immutable version. No new version was created.',
+      };
+    }
     ctx.change(
       id,
       'artifact_available',
@@ -494,17 +574,16 @@ export async function executeRuntimeTool(
         )
           throw new Error('Task input versions changed before publication');
         if (
-          task.replacesTaskId &&
           s.artifacts.some(
             (a) =>
               a.validity === 'current' &&
               a.taskId !== taskId &&
-              pathComparisonKey(a.relativePath) === pathComparisonKey(artifact.relativePath),
+              pathComparisonKey(a.relativePath) === key,
           )
         )
           throw new Error('The output path belongs to a different current artifact');
         const versions = s.artifacts.filter(
-          (x) => x.taskId === taskId && x.relativePath === artifact.relativePath,
+          (x) => x.taskId === taskId && pathComparisonKey(x.relativePath) === key,
         );
         const parent = versions.at(-1) ?? previousVersion;
         if (parent?.webSources?.length && !artifact.webSources?.length)
@@ -515,7 +594,9 @@ export async function executeRuntimeTool(
           versions.filter((x) => x.validity === 'current').map((x) => x.versionId),
         );
         s.artifacts.push(artifact);
-        s.tasks.find((t) => t.id === taskId)!.outputArtifactIds.push(artifact.id);
+        // A renderer's own outputs replace any provisional references to its inputs.
+        const author = s.tasks.find((t) => t.id === taskId)!;
+        author.outputArtifactIds = s.artifacts.filter((a) => a.taskId === taskId).map((a) => a.id);
       },
       {
         taskId,
@@ -530,9 +611,18 @@ export async function executeRuntimeTool(
   }
   if (call.name === 'complete_task') {
     if (task.kind === 'review') throw new Error('Reviewer must submit_review');
-    if (!task.outputArtifactIds.length)
-      throw new Error('Publish actual deliverables before completion');
-    const published = s.artifacts.filter((a) => a.taskId === taskId && a.validity === 'current');
+    const published = taskOutputs(s, task);
+    if (!published.length) throw new Error('Publish actual deliverables before completion');
+    if (
+      s.tasks.some(
+        (t) =>
+          t.kind === 'review' &&
+          t.dependencies.includes(taskId) &&
+          !['rework_required', 'cancelled'].includes(t.status) &&
+          selfReviewsOutput(s, t, published),
+      )
+    )
+      throw new Error('An author cannot review their own work through a handoff');
     for (const artifact of published) {
       if (hash(await readFile(resolve(workPath, artifact.relativePath))) !== artifact.sha256)
         throw new Error(
@@ -562,7 +652,7 @@ export async function executeRuntimeTool(
       if (changes.some((change) => !previous.some((a) => a.relativePath === change.path)))
         throw new Error('The replacement task may integrate only the listed artifact paths');
     }
-    if (task.replacesTaskId && !task.artifactRework) {
+    if (!task.artifactRework && (task.replacesTaskId || task.rejectedVersionIds?.length)) {
       const previous = previousTaskOutputs(s, task);
       if (
         previous.some((expected) => {
@@ -609,11 +699,10 @@ export async function executeRuntimeTool(
           (s) => {
             const t = s.tasks.find((t) => t.id === taskId)!;
             if (t.status !== 'running') return;
-            const versions = s.artifacts
-              .filter((a) => a.taskId === taskId && a.validity === 'current')
-              .map((a) => a.versionId);
+            const versions = taskOutputs(s, t).map((a) => a.versionId);
             const reviewed =
               versions.length > 0 &&
+              published.every((a) => a.taskId === taskId) &&
               versions.every((v) =>
                 s.evidence.some(
                   (e) =>

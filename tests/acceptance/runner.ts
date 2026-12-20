@@ -7,7 +7,8 @@ import { createExecutor } from '../../packages/executor/src/index';
 import { assertPlainPath, guardPath } from '../../packages/executor/src/path-guard';
 import { createRuntime, type RuntimeService } from '../../packages/runtime/src/index';
 import { validateEndpoint } from '../../packages/runtime/src/provider';
-import { checkContext, checkDeliverables, fileHashes, sha256 } from './checks';
+import { checkContext, checkDeliverables, checkPreservedFiles, fileHashes, sha256 } from './checks';
+import { checkCurrentPaths, checkRenderHandoffs } from './handoff';
 import { saveReport } from './report';
 import {
   scenarioSchema,
@@ -190,6 +191,13 @@ export async function runAcceptanceScenario(options: AcceptanceOptions): Promise
         if (stage.snapshot.commission.status === 'awaiting_acceptance') break;
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
+      const uniquePaths = checkCurrentPaths(stage.snapshot.artifacts);
+      stage.checks.push(
+        uniquePaths,
+        ...checkRenderHandoffs(stage.snapshot, specification.renderHandoffs ?? []),
+      );
+      if (uniquePaths.status === 'failed')
+        throw new StopRun('failed', 'Independent current path verification failed');
       const exportRoot = join(directory, `export-${index + 1}`);
       const exported = await runtime.exportWorkspace(commissionId, exportRoot);
       if (!exported.ok) throw new StopRun('failed', exported.message);
@@ -205,18 +213,29 @@ export async function runAcceptanceScenario(options: AcceptanceOptions): Promise
         options.signal ?? new AbortController().signal,
         AbortSignal.timeout(Math.max(1, deadline - Date.now())),
       ]);
-      stage.checks = await checkDeliverables({
-        checks: specification.checks,
-        root: exportRoot,
-        projectRoot: options.projectRoot,
-        executor,
-        allowProcess: options.allowProcess ?? false,
-        signal,
-        nodePath: options.nodePath,
-      });
+      stage.checks.push(
+        ...(await checkDeliverables({
+          checks: specification.checks,
+          root: exportRoot,
+          projectRoot: options.projectRoot,
+          executor,
+          allowProcess: options.allowProcess ?? false,
+          signal,
+          nodePath: options.nodePath,
+        })),
+      );
       if (options.signal?.aborted)
         throw new StopRun('cancelled', 'Cancelled during independent checks');
       stage.exportHashes = await fileHashes(exportRoot);
+      if (specification.preserveFromPrevious) {
+        stage.checks.push(
+          ...checkPreservedFiles(
+            report.stages[index - 1]?.exportHashes ?? {},
+            stage.exportHashes,
+            specification.preserveFromPrevious,
+          ),
+        );
+      }
       stage.checks.push({
         name: 'export-integrity',
         status: isDeepStrictEqual(before, stage.exportHashes) ? 'passed' : 'failed',
