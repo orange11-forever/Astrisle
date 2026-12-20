@@ -13,6 +13,8 @@ import type {
   Bootstrap,
   Budget,
   CommandResult,
+  IslandWeatherMode,
+  LifeView,
   DailyNewsIssue,
   DailyNewsMailbox,
   DailyNewsSettings,
@@ -88,6 +90,7 @@ import {
 import { recoverRuntimeState, requireCallReconciliation } from './runtime-recovery';
 import { RuntimeBudgetClock } from './runtime-budget-clock';
 import { runCommissionPlanner } from './runtime-planner';
+import { IslandPresence, type IslandSession } from './island-presence';
 import { dependencyArtifacts, hasAmbiguousOutputs, otherTaskOutputs } from './artifact-outputs';
 import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
 const missingLeadSummary =
@@ -99,6 +102,14 @@ function pauseForMissingLead(s: ProjectSnapshot) {
 }
 
 export interface RuntimeService {
+  getIslandLife(workspaceId: string): Promise<LifeView>;
+  setIslandView(
+    workspaceId: string,
+    mode: IslandWeatherMode,
+    session: IslandSession,
+  ): Promise<LifeView>;
+  clearIslandView(generation: string): Promise<void>;
+  subscribeIslandLife(listener: (view: LifeView, generation: string) => void): () => void;
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
   latestGitDelivery(id: string): Promise<GitDeliveryReceipt | null>;
   publishGitDelivery(id: string, operationId: string): Promise<GitDeliveryReceipt>;
@@ -171,6 +182,13 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
   }
   return {
     bootstrap: command(runtime.bootstrap),
+    getIslandLife: command(runtime.getIslandLife),
+    setIslandView: command(runtime.setIslandView),
+    clearIslandView: command(runtime.clearIslandView),
+    subscribeIslandLife: (listener) => {
+      if (closing) throw closingError();
+      return runtime.subscribeIslandLife(listener);
+    },
     prepareGitDelivery: command(runtime.prepareGitDelivery),
     latestGitDelivery: command(runtime.latestGitDelivery),
     publishGitDelivery: command(runtime.publishGitDelivery),
@@ -237,6 +255,7 @@ class Runtime implements RuntimeService {
   private lastApiKey = '';
   private githubSkillClient: GitHubSkillClient;
   private clock: RuntimeBudgetClock;
+  private islands: IslandPresence;
   private ctx: RuntimeContext;
   constructor(private options: RuntimeOptions) {
     this.ownership = new RuntimeOwnership(options.dataRoot);
@@ -257,6 +276,7 @@ class Runtime implements RuntimeService {
         helperPath: options.applyHelperPath,
       });
       this.githubSkillClient = new GitHubSkillClient(options.githubSkillFetch);
+      this.islands = new IslandPresence(this.store, this.running);
       this.dailyNews = new DailyNewsScheduler(this.store, () => this.options.getCredentials());
       this.clock = new RuntimeBudgetClock({
         store: this.store,
@@ -327,6 +347,7 @@ class Runtime implements RuntimeService {
     s.commission.updatedAt = now();
   }
   private emit(s: ProjectSnapshot): void {
+    this.islands.observe(s);
     const applyOperations = this.writebacks?.list(s.workspace.id) ?? [];
     for (const listener of this.listeners)
       try {
@@ -360,8 +381,21 @@ class Runtime implements RuntimeService {
       return s;
     });
     this.clock.syncClock(s);
+    if (type === 'delivery_ready' && s.commission.status === 'accepted') this.islands.delivered(s);
     this.emit(s);
     return s;
+  }
+  async getIslandLife(workspaceId: string) {
+    return this.islands.get(workspaceId);
+  }
+  async setIslandView(workspaceId: string, mode: IslandWeatherMode, session: IslandSession) {
+    return this.islands.set(workspaceId, mode, session);
+  }
+  async clearIslandView(generation: string) {
+    this.islands.clear(generation);
+  }
+  subscribeIslandLife(listener: (view: LifeView, generation: string) => void) {
+    return this.islands.subscribe(listener);
   }
   async bootstrap(): Promise<Bootstrap> {
     const p = await this.options.getCredentials();
@@ -1260,7 +1294,11 @@ class Runtime implements RuntimeService {
       committed = latest;
       return result(true, 'Artifacts accepted');
     });
-    if (committed) this.emit(committed);
+    if (committed) {
+      if (s.commission.status !== 'accepted' && committed.commission.status === 'accepted')
+        this.islands.delivered(committed);
+      this.emit(committed);
+    }
     return response;
   }
   private findArtifact(id: string) {
@@ -1418,6 +1456,7 @@ class Runtime implements RuntimeService {
         this.running.delete(key);
         if (this.closed) return;
         const s = this.store.get(id);
+        this.islands.observe(s);
         if (
           s.commission.status === 'cancelling' &&
           ![...this.running.values()].some((r) => r.commissionId === id)
@@ -1814,6 +1853,7 @@ class Runtime implements RuntimeService {
         });
     this.closed = true;
     this.listeners.clear();
+    this.islands.close();
     this.store.close();
     this.ownership.release();
   }

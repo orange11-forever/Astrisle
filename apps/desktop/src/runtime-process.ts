@@ -15,6 +15,9 @@ let service: RuntimeService | undefined;
 let credentials: (ProviderInput & { apiKey: string }) | null = null;
 const permitted = new Set([
   'bootstrap',
+  'getIslandLife',
+  'setIslandView',
+  'clearIslandView',
   'getDailyNewsMailbox',
   'getDailyNewsIssue',
   'setDailyNewsSettings',
@@ -90,6 +93,9 @@ port.on('message', async ({ data: request }) => {
       });
       service.subscribe((snapshot: ProjectSnapshot) =>
         port.postMessage({ event: 'snapshot', value: snapshot }),
+      );
+      service.subscribeIslandLife((view, generation) =>
+        port.postMessage({ event: 'island-life', value: { view, generation } }),
       );
       value = { ready: true, pid: process.pid };
     } else if (request.method === 'setCredentials') {

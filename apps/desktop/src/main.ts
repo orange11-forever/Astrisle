@@ -36,7 +36,13 @@ import type {
 } from '@astrisle/contracts';
 import { CredentialStore } from './credentials';
 import { resolveDesktopPaths } from './paths';
-import { canOpenExternally, contentSecurityPolicy, isTrustedSender } from './security';
+import {
+  canOpenExternally,
+  contentSecurityPolicy,
+  isTrustedSender,
+  islandViewSchema,
+} from './security';
+import { DesktopIslandSession } from './island-session';
 import { RuntimeBridge } from './runtime-bridge';
 import { comparePage, readPublishedPullRequest } from './git-pr-status';
 import type { GitDeliveryReceipt } from '@astrisle/contracts';
@@ -218,8 +224,16 @@ async function start() {
       throw new Error('找不到这期日报中的原文。');
     await shell.openExternal(url);
   });
-  register('createCharacter', (displayName) => characters.create(displayName));
-  register('updateCharacter', (id, patch) => characters.update(id, patch));
+  const refreshRoster = <T>(value: T) => {
+    void islandSession.refreshRoster().catch(() => {});
+    return value;
+  };
+  register('createCharacter', async (displayName) =>
+    refreshRoster(await characters.create(displayName)),
+  );
+  register('updateCharacter', async (id, patch) =>
+    refreshRoster(await characters.update(id, patch)),
+  );
   register('loadCharacterModel', async (assetId) => {
     if (assetId === 'builtin-default-maid') {
       try {
@@ -628,6 +642,30 @@ async function start() {
     window.accessibleTitle = studioTitle;
     window.on('page-title-updated', (event) => event.preventDefault());
   }
+  const islandSession = new DesktopIslandSession(window, bridge, async () =>
+    (await characters.profiles()).filter((p) => p.id !== 'user').map((p) => p.id),
+  );
+  register('getIslandLife', (...args) =>
+    bridge.call('getIslandLife', z.tuple([identifier]).parse(args)[0]),
+  );
+  register('setIslandView', (...args) =>
+    islandSession.select(z.tuple([islandViewSchema]).parse(args)[0]),
+  );
+  register('clearIslandView', (...args) => islandSession.clear(z.tuple([z.uuid()]).parse(args)[0]));
+  bridge.on('island-life', (message) => islandSession.receive(message));
+  const refreshVisibility = () => islandSession.visibilityChanged();
+  window.on('show', refreshVisibility);
+  window.on('hide', refreshVisibility);
+  window.on('minimize', refreshVisibility);
+  window.on('restore', refreshVisibility);
+  window.on('focus', refreshVisibility);
+  window.on('blur', refreshVisibility);
+  powerMonitor.on('suspend', () => islandSession.visibilityChanged(true));
+  powerMonitor.on('resume', () => islandSession.visibilityChanged(false));
+  window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) void islandSession.clear();
+  });
+  window.on('closed', () => void islandSession.clear());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedSender(url, expectedURL, true)) event.preventDefault();
@@ -637,6 +675,7 @@ async function start() {
   );
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.webContents.on('render-process-gone', (_event, details) => {
+    void islandSession.clear();
     console.error(`${studioTitle} renderer process gone:`, details.reason, details.exitCode);
     if (closing || !window || window.isDestroyed()) return;
     if (automation || (modelDemo && !window.isVisible())) return;
@@ -677,6 +716,7 @@ async function start() {
     if (window && !window.isDestroyed()) window.webContents.send('astrisle:snapshot', snapshot);
   });
   bridge.on('exit', () => {
+    void islandSession.clear();
     if (closing || !window || window.isDestroyed()) return;
     if (automation || (modelDemo && !window.isVisible())) {
       console.error(`${studioTitle} runtime stopped`);

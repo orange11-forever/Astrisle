@@ -266,7 +266,8 @@ function reconcileActivities(
     }
 
     if (activity.partnerIds.length === 2) {
-      const idle = staying.filter((id) => status(id) === 'idle');
+      // A dependency can be queued long before the person actually takes their turn.
+      const idle = staying.filter((id) => status(id) === 'idle' || status(id) === 'queued');
       if (idle.length !== 2) {
         // A partner taking work or waiting for a reply no longer shares the tea.
         // The other partner retains their exact reservation (even if still approaching).

@@ -2,6 +2,7 @@
 export { isSearchEndpoint, isSourceHostname } from './web-research';
 export { submitSchema, budgetSchema, identifier } from './submission';
 export * from './island-life';
+import type { IslandWeatherMode, LifeView } from './island-life';
 import type { DailyNewsSettings, DailyNewsMailbox, DailyNewsIssue } from './daily-news';
 export * from './daily-news';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from './git-delivery';
@@ -444,6 +445,9 @@ export interface ApplyOperation {
   canRollback: boolean;
 }
 export interface HostAPI {
+  getIslandLife(workspaceId: string): Promise<LifeView>;
+  setIslandView(workspaceId: string, weatherMode: IslandWeatherMode): Promise<LifeView>;
+  onIslandLife(listener: (view: LifeView) => void): () => void;
   prepareGitDelivery?(commissionId: string): Promise<GitDeliveryPreview>;
   latestGitDelivery?(commissionId: string): Promise<GitDeliveryReceipt | null>;
   publishGitDelivery?(

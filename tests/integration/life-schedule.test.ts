@@ -23,6 +23,31 @@ function tick(state: LifeState, nowMs: number, input: Partial<LifeInput> = {}) {
 }
 
 describe('deterministic island life', () => {
+  it('keeps an already seated reviewer at the same tea seat until their task actually starts', () => {
+    const first = start();
+    const tea = first.activities.find((a) => a.partnerIds.length === 2)!;
+    const queued = tick(first, base.nowMs + 1, {
+      occupancy: [
+        { partnerId: 'mori', state: 'queued' },
+        { partnerId: 'luma', state: 'queued' },
+      ],
+    }).state;
+    expect(queued.activities.find((a) => a.id === tea.id)?.seats).toEqual(tea.seats);
+    const working = tick(queued, base.nowMs + 2, {
+      occupancy: [
+        { partnerId: 'mori', state: 'working' },
+        { partnerId: 'luma', state: 'queued' },
+      ],
+    });
+    expect(working.state.activities).toContainEqual(
+      expect.objectContaining({
+        id: tea.id,
+        partnerIds: ['luma'],
+        seats: { luma: tea.seats.luma },
+      }),
+    );
+    expect(working.events).toEqual([]);
+  });
   it('reserves both tea seats atomically and releases a late guest', () => {
     const pairInput: Partial<LifeInput> = {
       positions: { mori: [1.5, -7.1], luma: [1.45, 15.55] },

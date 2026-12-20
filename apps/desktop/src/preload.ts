@@ -1,9 +1,49 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { HostAPI, ProjectSnapshot } from '@astrisle/contracts';
+import type { HostAPI, ProjectSnapshot, LifeView } from '@astrisle/contracts';
 
 const invoke = <T>(method: string, ...args: unknown[]): Promise<T> =>
   ipcRenderer.invoke(`astrisle:${method}`, ...args);
+let generation: string | undefined;
+let islandListeners = 0;
 const api: HostAPI = {
+  getIslandLife: (workspaceId) => invoke('getIslandLife', workspaceId),
+  setIslandView: async (...args) => {
+    if (args.length !== 2) throw new Error('无效的岛屿视图参数');
+    const [workspaceId, weatherMode] = args;
+    const previous = generation;
+    const token = crypto.randomUUID();
+    generation = token;
+    try {
+      return await invoke<LifeView>('setIslandView', {
+        workspaceId,
+        weatherMode,
+        generation: token,
+      });
+    } catch (error) {
+      if (generation === token) generation = previous;
+      throw error;
+    }
+  },
+  onIslandLife: (listener) => {
+    const callback = (
+      _event: Electron.IpcRendererEvent,
+      packet: { generation: string; view: LifeView },
+    ) => {
+      if (packet.generation === generation) listener(packet.view);
+    };
+    ipcRenderer.on('astrisle:island-life', callback);
+    islandListeners++;
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      ipcRenderer.removeListener('astrisle:island-life', callback);
+      if (--islandListeners === 0 && generation) {
+        void invoke('clearIslandView', generation).catch(() => {});
+        generation = undefined;
+      }
+    };
+  },
   bootstrap: () => invoke('bootstrap'),
   getDailyNewsMailbox: (id) => invoke('getDailyNewsMailbox', id),
   getDailyNewsIssue: (id, date) => invoke('getDailyNewsIssue', id, date),

@@ -1,6 +1,12 @@
 import { extname } from 'node:path';
 import { z } from 'zod';
-import type { ProviderInput } from '@astrisle/contracts';
+import { identifier, type ProviderInput } from '@astrisle/contracts';
+
+export const islandViewSchema = z.strictObject({
+  workspaceId: identifier,
+  weatherMode: z.enum(['clear', 'auto', 'rain', 'clearing']),
+  generation: z.uuid(),
+});
 
 const providerSchema = z
   .object({

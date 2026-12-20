@@ -4,9 +4,30 @@ import {
   validateProvider,
   isTrustedSender,
   canOpenExternally,
+  islandViewSchema,
 } from '../../apps/desktop/src/security';
 
 describe('desktop privilege boundaries', () => {
+  it('only accepts the selected island, weather and subscription token from the renderer', () => {
+    const input = {
+      workspaceId: 'w',
+      weatherMode: 'rain',
+      generation: '9eada43a-a3a8-4808-8a82-5417ad916c19',
+    };
+    expect(islandViewSchema.parse(input)).toEqual(input);
+    for (const extra of [
+      { workspaceId: '../other' },
+      { weatherMode: 'storm' },
+      { generation: '' },
+      { visible: true },
+      { nowMs: 1 },
+      { rosterIds: ['user'] },
+      { events: [{ kind: 'first_tea' }] },
+      { occupancy: [] },
+      { positions: {} },
+    ])
+      expect(islandViewSchema.safeParse({ ...input, ...extra }).success).toBe(false);
+  });
   it('accepts only an optional lead identifier, never renderer-supplied identities or verdicts', () => {
     const input = {
       requestId: 'r',
