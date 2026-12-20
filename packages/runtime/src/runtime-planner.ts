@@ -43,6 +43,7 @@ export async function runCommissionPlanner(
         role: 'user',
         content: JSON.stringify({
           goal: s.commission.goal,
+          leadAgentId: s.commission.leadAgentId,
           agents: s.agents.map((agent) => ({
             ...plannerPartner(agent),
             githubSkillDiscovery: githubSkillAuthorization(agent, s.commission.scope)?.mode,

@@ -160,6 +160,8 @@ export interface UserRequest {
   createdAt: string;
 }
 export interface Commission {
+  /** Stable partner ID in the submitted roster. Omitted for automatic assignment. */
+  leadAgentId?: string;
   gitDeliveryRequested?: boolean;
   id: string;
   workspaceId: string;
@@ -271,6 +273,7 @@ export interface NewWorkspaceInput {
   sourcePath?: string;
 }
 export interface SubmitInput {
+  leadAgentId?: string;
   gitDeliveryRequested?: boolean;
   requestId: string;
   workspaceId: string;

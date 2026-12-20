@@ -3,9 +3,39 @@ import {
   validateProvider,
   isTrustedSender,
   canOpenExternally,
+  submitSchema,
 } from '../../apps/desktop/src/security';
 
 describe('desktop privilege boundaries', () => {
+  it('accepts only an optional lead identifier, never renderer-supplied identities or verdicts', () => {
+    const input = {
+      requestId: 'r',
+      workspaceId: 'w',
+      goal: 'Create a file',
+      criteria: ['File exists'],
+      planningMode: 'auto',
+      budget: { maxSteps: 5, maxMinutes: 1, maxRework: 0 },
+      scope: {
+        readRoots: [],
+        writeRoots: [],
+        allowProcess: false,
+        allowNetwork: false,
+        allowedHosts: [],
+      },
+    };
+    expect(submitSchema.parse(input)).not.toHaveProperty('leadAgentId');
+    const named = { ...input, leadAgentId: 'partner-123' };
+    expect(submitSchema.parse(named)).toEqual(named);
+    for (const leadAgentId of ['', '../mori', 'x'.repeat(129), null, { id: 'luma' }])
+      expect(submitSchema.safeParse({ ...input, leadAgentId }).success).toBe(false);
+    for (const extra of [
+      { agents: [] },
+      { roster: [] },
+      { approved: true },
+      { allowProcess: true },
+    ])
+      expect(submitSchema.safeParse({ ...named, ...extra }).success).toBe(false);
+  });
   it('accepts configured HTTPS vendors and localhost models only', () => {
     expect(
       validateProvider({

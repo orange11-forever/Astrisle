@@ -588,6 +588,14 @@ class Runtime implements RuntimeService {
       return receipt.payload === payload
         ? receipt.result
         : result(false, 'Request ID already has a different payload', 'request_conflict');
+    const { leadAgentId } = input;
+    if (
+      leadAgentId !== undefined &&
+      (leadAgentId === 'user' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(leadAgentId) ||
+        !roster.some((agent) => agent.id === leadAgentId))
+    )
+      return result(false, '所选负责人已不可用，请重新选择工作伙伴。', 'invalid_lead');
     const applyBlock = this.writebackBlock(input.workspaceId);
     if (applyBlock) return applyBlock;
     const workspace = this.store.workspaces().find((w) => w.id === input.workspaceId);
@@ -639,6 +647,7 @@ class Runtime implements RuntimeService {
         budget: structuredClone(input.budget),
         revision: 1,
         planningMode: input.planningMode,
+        ...(leadAgentId !== undefined && { leadAgentId }),
         ...(input.gitDeliveryRequested ? { gitDeliveryRequested: true } : {}),
         stepsUsed: 0,
         activeMilliseconds: 0,

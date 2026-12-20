@@ -1,6 +1,53 @@
 import { extname } from 'node:path';
 import { z } from 'zod';
-import type { ProviderInput } from '@astrisle/contracts';
+import { isSearchEndpoint, isSourceHostname, type ProviderInput } from '@astrisle/contracts';
+
+export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const bool = z.boolean();
+export const budgetSchema = z
+  .object({
+    maxSteps: z.number().int().min(1).max(10000),
+    maxMinutes: z.number().min(1).max(1440),
+    maxRework: z.number().int().min(0).max(20),
+  })
+  .strict();
+const scope = z
+  .object({
+    readRoots: z.array(z.string().max(4096)).max(64),
+    writeRoots: z.array(z.string().max(4096)).max(64),
+    allowProcess: bool,
+    allowNetwork: bool,
+    allowedHosts: z
+      .array(z.string().max(255).refine(isSourceHostname, 'Invalid source hostname'))
+      .max(100),
+    searchEndpoint: z
+      .string()
+      .refine(isSearchEndpoint, 'Invalid SearXNG search endpoint')
+      .optional(),
+  })
+  .strict()
+  .refine(
+    ({ searchEndpoint, allowNetwork, allowedHosts }) =>
+      !searchEndpoint ||
+      (allowNetwork && allowedHosts.length > 0 && allowedHosts.every(isSourceHostname)),
+    {
+      path: ['searchEndpoint'],
+      message: 'A search endpoint requires network permission and valid source hostnames',
+    },
+  );
+export const submitSchema = z
+  .object({
+    requestId: identifier,
+    workspaceId: identifier,
+    leadAgentId: identifier.optional(),
+    goal: z.string().trim().min(1).max(32000),
+    criteria: z.array(z.string().min(1).max(2000)).min(1).max(100),
+    scope,
+    budget: budgetSchema,
+    planningMode: z.enum(['auto', 'review_first']),
+    gitDeliveryRequested: z.boolean().optional(),
+  })
+  .strict();
 
 const providerSchema = z
   .object({
