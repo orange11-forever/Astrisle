@@ -9,6 +9,7 @@ import type {
   Workspace,
 } from '../../contracts/src/index';
 import { DailyNewsStore } from './daily-news';
+import { LifeStore } from './island-life';
 export interface StoredCall {
   id: string;
   runtimeEpoch: number;
@@ -102,6 +103,7 @@ export class RuntimeStore {
   private runtimeEpoch = 0;
   private transactionDepth = 0;
   readonly dailyNews: DailyNewsStore;
+  readonly islandLife: LifeStore | undefined;
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, {
       recursive: true,
@@ -113,6 +115,22 @@ export class RuntimeStore {
     } catch (error) {
       this.db.close();
       throw error;
+    }
+    try {
+      this.islandLife = this.transaction(
+        () =>
+          new LifeStore(this.db, (action) => {
+            // Never wait on a SQLite lock during an optional life checkpoint.
+            this.db.exec('PRAGMA busy_timeout=0');
+            try {
+              return this.transaction(action);
+            } finally {
+              this.db.exec('PRAGMA busy_timeout=5000');
+            }
+          }),
+      );
+    } catch {
+      this.islandLife = undefined;
     }
   }
   private initialize(): void {
