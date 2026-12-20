@@ -27,7 +27,7 @@ import type {
   Workspace,
 } from '../../contracts/src/index';
 import { RuntimeStore } from '../../persistence/src/index';
-import { agents, invalidateLineage, ready } from '../../domain/src/index';
+import { agents, hasLeadOutput, invalidateLineage, ready } from '../../domain/src/index';
 import { blobPath, readArtifact } from '../../artifacts/src/index';
 import { compareArtifactVersions } from '../../artifacts/src/compare';
 import { saveSourceExport } from './source-export';
@@ -90,6 +90,14 @@ import { RuntimeBudgetClock } from './runtime-budget-clock';
 import { runCommissionPlanner } from './runtime-planner';
 import { dependencyArtifacts, hasAmbiguousOutputs, otherTaskOutputs } from './artifact-outputs';
 import { executeExecutorTool, executeGithubSkillTool, executeRuntimeTool } from './runtime-tools';
+const missingLeadSummary =
+  '负责人尚未交付经其他伙伴复核通过的当前文件，请修订计划后再验收整份委托。';
+
+function pauseForMissingLead(s: ProjectSnapshot) {
+  s.commission.status = 'paused';
+  s.commission.summary = missingLeadSummary;
+}
+
 export interface RuntimeService {
   prepareGitDelivery(id: string): Promise<GitDeliveryPreview>;
   latestGitDelivery(id: string): Promise<GitDeliveryReceipt | null>;
@@ -941,6 +949,16 @@ class Runtime implements RuntimeService {
         s.artifacts.map((a) => a.versionId),
       );
       for (const t of s.tasks) if (t.status !== 'cancelled') t.status = 'cancelled';
+      for (const request of s.requests) {
+        if (
+          request.status === 'open' &&
+          request.title === 'Review proposed plan' &&
+          !request.taskId
+        ) {
+          request.status = 'rejected';
+          request.answer = '委托已修订，原计划已失效。';
+        }
+      }
       s.commission.acceptedArtifactIds = [];
       s.commission.summary = 'Replanning revised requirements';
     });
@@ -1202,7 +1220,10 @@ class Runtime implements RuntimeService {
       latest.commission.acceptedArtifactIds = [
         ...new Set([...latest.commission.acceptedArtifactIds, ...artifactIds]),
       ];
-      if (
+      if (latest.commission.status === 'awaiting_acceptance' && !hasLeadOutput(latest)) {
+        pauseForMissingLead(latest);
+        this.event(latest, 'lead_output_missing', missingLeadSummary);
+      } else if (
         latest.commission.status === 'awaiting_acceptance' &&
         latest.artifacts
           .filter((a) => a.validity === 'current')
@@ -1331,6 +1352,10 @@ class Runtime implements RuntimeService {
         finished.every((t) => t.status === 'passed') &&
         ![...this.running.values()].some((r) => r.commissionId === id)
       ) {
+        if (!hasLeadOutput(s)) {
+          this.change(id, 'lead_output_missing', missingLeadSummary, pauseForMissingLead);
+          return;
+        }
         const current = s.artifacts.filter((artifact) => artifact.validity === 'current');
         const accepted =
           current.length > 0 &&

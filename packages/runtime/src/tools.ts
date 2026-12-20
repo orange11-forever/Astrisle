@@ -131,7 +131,7 @@ export const createPlanTool = (roster: readonly AgentIdentity[]): ToolDefinition
   name: 'propose_plan',
   effect: 'read',
   description:
-    'Assign the task DAG to the listed partners by ID. Honor any assignments in the goal. Every author, including investigate, publishes files and needs a direct independent reviewer. Reviewers are read-only and finish with submit_review. Avoid waiting for task_passed when its reviewer depends on that waiting task.',
+    'Assign the task DAG to the listed partners by ID. Honor assignments in the goal subject to the selected leadAgentId, if provided. Every author, including investigate, publishes files and needs a direct independent reviewer. Reviewers are read-only and finish with submit_review. Avoid waiting for task_passed when its reviewer depends on that waiting task.',
   parameters: {
     type: 'object',
     required: ['tasks'],

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { agentsFromCharacters, validatePlan, ready } from '../../packages/domain/src/index';
+import { agents, agentsFromCharacters, validatePlan, ready } from '../../packages/domain/src/index';
 import type { ProjectSnapshot, Task } from '../../packages/contracts/src/index';
 const criteria = [{ id: 'c1', description: 'working files' }];
 const valid = [
@@ -23,6 +23,18 @@ const valid = [
     criterionIds: ['c1'],
   },
 ];
+it('requires a lead to author a task with a valid criterion and an independent reviewer', () => {
+  expect(() => validatePlan(valid, criteria, agents, 'luma')).toThrow(/lead/i);
+  expect(() => validatePlan(valid, criteria, agents, 'missing')).toThrow(/lead/i);
+  expect(validatePlan(valid, criteria, agents, 'mori')).toHaveLength(2);
+  expect(() =>
+    validatePlan([{ ...valid[0], criterionIds: ['missing'] }, valid[1]], criteria, agents, 'mori'),
+  ).toThrow();
+  expect(() =>
+    validatePlan([valid[0], { ...valid[1], agentId: 'mori' }], criteria, agents, 'mori'),
+  ).toThrow();
+});
+
 it('validates optional output reservations independently of the task order', () => {
   const [author, reviewer] = valid;
   const second = { ...author, key: 'second', outputPaths: ['reports/Result.md'] };
