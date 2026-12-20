@@ -422,6 +422,7 @@ function Avatar({
   reduced,
   onClick,
   name,
+  workingElsewhere = false,
   preview = false,
   profile,
   life,
@@ -435,6 +436,7 @@ function Avatar({
   reduced: boolean;
   onClick?: (activity: string) => void;
   name?: string;
+  workingElsewhere?: boolean;
   preview?: boolean;
   profile: CharacterProfile;
   life: LeisureWorld;
@@ -455,15 +457,17 @@ function Avatar({
   }
   const leisure = useMemo(() => createLeisure(id), [id]);
   const [leisureLabel, setLeisureLabel] = useState('散步');
-  const activityLabel = task
-    ? task.status === 'running'
-      ? '工作中'
-      : task.status === 'waiting_input'
-        ? '等待输入'
-        : task.status === 'waiting_approval'
-          ? '等待审批'
-          : '待命'
-    : leisureLabel;
+  const activityLabel = workingElsewhere
+    ? '在其他岛工作'
+    : task
+      ? task.status === 'running'
+        ? '工作中'
+        : task.status === 'waiting_input'
+          ? '等待输入'
+          : task.status === 'waiting_approval'
+            ? '等待审批'
+            : '待命'
+      : leisureLabel;
   const displayName = name ?? profile.displayName;
   const label = useRef('散步');
   useEffect(() => {
@@ -479,7 +483,11 @@ function Avatar({
     carrying: false,
     time: 0,
   });
-  const roaming = !preview && !intent && (!task || ['passed', 'cancelled'].includes(task.status));
+  const roaming =
+    !workingElsewhere &&
+    !preview &&
+    !intent &&
+    (!task || ['passed', 'cancelled'].includes(task.status));
   useFrame((_, delta) => {
     if (!root.current || !walker.current) return;
     advanceLeisure(leisure, delta, {
@@ -525,7 +533,8 @@ function Avatar({
     const walking = state.speed > 0.025 && !reduced && activity && weight === 0;
     const atStation = state.route.length === 0 && weight === 0;
     const waitingOnModel = task?.status === 'running' && /model|response|等待/i.test(task.step);
-    const working = task?.status === 'running' && (!id.startsWith('partner-') || atStation);
+    const working =
+      (workingElsewhere || task?.status === 'running') && (!id.startsWith('partner-') || atStation);
     motion.current.walking = walking;
     motion.current.working = working;
     motion.current.carrying = !!intent;
@@ -673,6 +682,7 @@ const World = memo(function World({
   onPanel,
   dailyNewsAvailable,
   onPartner,
+  workingElsewhere,
   reduced,
   reset,
   fixed,
@@ -690,6 +700,7 @@ const World = memo(function World({
   onPanel: (panel: Panel) => void;
   dailyNewsAvailable?: boolean;
   onPartner: (partnerId: CharacterId, activity?: string) => void;
+  workingElsewhere?: ReadonlySet<string>;
   reduced: boolean;
   reset: number;
   fixed: boolean;
@@ -967,7 +978,12 @@ const World = memo(function World({
           {...placements.get(id)!}
           reduced={reduced}
           weather={weather}
-          onClick={id === 'user' ? undefined : (activity) => onPartner(id, activity)}
+          workingElsewhere={workingElsewhere?.has(id)}
+          onClick={
+            id === 'user'
+              ? undefined
+              : (activity) => onPartner(id, workingElsewhere?.has(id) ? undefined : activity)
+          }
         />
       ))}
     </>
@@ -1006,6 +1022,7 @@ export const StudioScene = memo(function StudioScene(props: {
   onPanel: (panel: Panel) => void;
   dailyNewsAvailable?: boolean;
   onPartner: (partnerId: CharacterId, activity?: string) => void;
+  workingElsewhere?: ReadonlySet<string>;
   reduced: boolean;
   reset: number;
   fixed: boolean;

@@ -60,6 +60,7 @@ import {
 const StudioScene = lazy(() => import('./Scene').then((m) => ({ default: m.StudioScene })));
 const Archipelago = lazy(() => import('./Archipelago').then((m) => ({ default: m.Archipelago })));
 const FALLBACK_CHARACTERS: CharacterProfile[] = [...DEFAULT_CHARACTERS];
+type WorkUpdate = { commission: ProjectSnapshot['commission']; running: ReadonlySet<string> };
 
 export function App() {
   const host = window.astrisle;
@@ -68,6 +69,7 @@ export function App() {
   bootstrapRef.current = bootstrap;
   const [loadError, setLoadError] = useState('');
   const refreshOrder = useRef({ issued: 0, applied: 0 });
+  const pendingRefreshes = useRef(new Set<Map<string, WorkUpdate>>());
   const [snapshot, setSnapshot] = useState<ProjectSnapshot>();
   const [commissionId, setCommissionId] = useState('');
   const [loadingCommission, setLoadingCommission] = useState(false);
@@ -156,14 +158,23 @@ export function App() {
   const refresh = useCallback(async () => {
     if (!host) return;
     const request = ++refreshOrder.current.issued;
-    const next = await host.bootstrap();
-    if (!next.characters && host.getCharacters) next.characters = await host.getCharacters();
-    if (request < refreshOrder.current.applied) return;
-    refreshOrder.current.applied = request;
-    bootstrapRef.current = next;
-    setLoadError('');
-    setBootstrap(next);
-    setWorkspaceId((current) => current || next.workspaces[0]?.id || '');
+    // A task can finish while the desktop is still loading profiles and provider settings.
+    const updates = new Map<string, WorkUpdate>();
+    pendingRefreshes.current.add(updates);
+    try {
+      let next = await host.bootstrap();
+      if (!next.characters && host.getCharacters) next.characters = await host.getCharacters();
+      if (request < refreshOrder.current.applied) return;
+      refreshOrder.current.applied = request;
+      for (const { commission, running } of updates.values())
+        next = syncBootstrapCommission(next, commission, running) ?? next;
+      bootstrapRef.current = next;
+      setLoadError('');
+      setBootstrap(next);
+      setWorkspaceId((current) => current || next.workspaces[0]?.id || '');
+    } finally {
+      pendingRefreshes.current.delete(updates);
+    }
   }, [host]);
 
   const loadStudio = useCallback(() => {
@@ -205,13 +216,18 @@ export function App() {
     () =>
       host?.onSnapshot((s) => {
         receiveSnapshot(s);
+        const running = new Set(
+          s.tasks.filter((t) => t.status === 'running').map((t) => t.agentId),
+        );
+        for (const updates of pendingRefreshes.current)
+          updates.set(s.commission.id, { commission: s.commission, running });
         const current = bootstrapRef.current;
         if (!current || !current.commissions.some((c) => c.id === s.commission.id)) {
           void refresh().catch(() => {});
           return;
         }
         setBootstrap((previous) => {
-          const next = syncBootstrapCommission(previous, s.commission, s.tasks);
+          const next = syncBootstrapCommission(previous, s.commission, running);
           bootstrapRef.current = next;
           return next;
         });
@@ -369,6 +385,15 @@ export function App() {
     );
   const provider = bootstrap?.provider;
   const characters = bootstrap?.characters ?? FALLBACK_CHARACTERS;
+  const workingElsewhere = useMemo(
+    () =>
+      new Set(
+        bootstrap?.runningPartners
+          ?.filter((p) => p.workspaceId !== workspaceId)
+          .map((p) => p.agentId),
+      ),
+    [bootstrap?.runningPartners, workspaceId],
+  );
   const currentPartners = useMemo(
     () =>
       characters
@@ -376,11 +401,9 @@ export function App() {
         .map((p) => ({
           id: p.id,
           name: p.displayName,
-          workingElsewhere: bootstrap?.runningPartners?.some(
-            (entry) => entry.agentId === p.id && entry.workspaceId !== workspaceId,
-          ),
+          workingElsewhere: workingElsewhere.has(p.id),
         })),
-    [characters, bootstrap?.runningPartners, workspaceId],
+    [characters, workingElsewhere],
   );
   const commissionPartners = useMemo(
     () =>
@@ -742,6 +765,7 @@ export function App() {
               onPanel={openPanel}
               dailyNewsAvailable={dailyNewsAvailable}
               onPartner={openPartner}
+              workingElsewhere={workingElsewhere}
               reduced={reduced}
               reset={reset}
               fixed={fixed}

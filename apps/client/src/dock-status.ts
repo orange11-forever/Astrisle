@@ -79,7 +79,7 @@ export function commissionSummaryChanged(existing: Commission, incoming: Commiss
 export function syncBootstrapCommission(
   previous: Bootstrap | undefined,
   incoming: Commission,
-  tasks?: ProjectSnapshot['tasks'],
+  running?: ReadonlySet<string>,
 ): Bootstrap | undefined {
   if (!previous) return previous;
   const index = previous.commissions.findIndex((entry) => entry.id === incoming.id);
@@ -93,12 +93,11 @@ export function syncBootstrapCommission(
   }
   // Only the writable commission can occupy partners on this island.
   if (
-    !tasks ||
+    !running ||
     (['accepted', 'cancelled', 'failed'].includes(existing.status) &&
       existing.status === incoming.status)
   )
     return next;
-  const running = new Set(tasks.filter((t) => t.status === 'running').map((t) => t.agentId));
   const before = previous.runningPartners ?? [];
   const local = before.filter((p) => p.workspaceId === incoming.workspaceId);
   if (local.length === running.size && local.every((p) => running.has(p.agentId))) return next;

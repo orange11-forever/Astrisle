@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { submitSchema } from '../../packages/contracts/src/index';
 import {
   validateProvider,
   isTrustedSender,
   canOpenExternally,
-  submitSchema,
 } from '../../apps/desktop/src/security';
 
 describe('desktop privilege boundaries', () => {

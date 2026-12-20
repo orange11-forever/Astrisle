@@ -272,7 +272,7 @@ export function CommissionModal({
               <p className="error-text" id="web-permissions-error" role="alert">
                 {networkError === 'searchEndpoint'
                   ? '请输入有效的 HTTP 或 HTTPS 搜索地址，省略凭据、查询参数和片段。'
-                  : '最多填写 100 个有效主机名，使用搜索时至少填写一个。填写 docs.example.com 这样的主机名，省略协议、端口和路径。'}
+                  : '最多填写 100 个域名，每个不超过 255 个字符。使用搜索时至少填写一个，例如 docs.example.com，省略协议、端口和路径。'}
               </p>
             )}
             <label className="check-label">

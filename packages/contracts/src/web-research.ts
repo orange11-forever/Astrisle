@@ -16,6 +16,7 @@ export function isSearchEndpoint(value: string): boolean {
 }
 
 export function isSourceHostname(value: string): boolean {
+  if (value.length > 255) return false;
   const hostname = value.toLowerCase();
   return URL.parse(`http://${hostname}`)?.hostname === hostname;
 }

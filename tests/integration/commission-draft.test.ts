@@ -24,6 +24,19 @@ const payload = (workspaceId = 'island-a'): Omit<SubmitInput, 'requestId'> => ({
 const success = { ok: true, commissionId: 'commission-a', message: 'Created' };
 
 describe('Commission drafts', () => {
+  it('keeps malformed input editable without treating local validation as a lost receipt', async () => {
+    const drafts = createCommissionDrafts();
+    drafts.openDraft('island-a', 'mori');
+    const send = vi.fn(async (_input: SubmitInput) => success);
+    const input = payload();
+    const invalid = { ...input, scope: { ...input.scope, readRoots: ['x'.repeat(4097)] } };
+    expect(await drafts.submit(invalid, send)).toMatchObject({ ok: false, code: 'invalid_input' });
+    expect(send).not.toHaveBeenCalled();
+    expect(drafts.getSnapshot().draft?.status).toBe('rejected');
+    drafts.updateDraft({ goal: '修改后再提交' });
+    expect(await drafts.submit(input, send)).toEqual(success);
+  });
+
   it('retains a separate editable draft for each island until submission', () => {
     const drafts = createCommissionDrafts();
     drafts.openDraft('island-a', 'mori');

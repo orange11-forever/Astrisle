@@ -279,6 +279,70 @@ test('a removed lead is kept in the draft until the user chooses a valid replace
   expect(commissions[0].leadAgentId).toBe('luma');
 });
 
+test('an oversized hostname is rejected before sending and leaves the draft editable', async ({
+  page,
+}) => {
+  await openFixture(page, 'lost');
+  const partner = await openPartner(page, 'Mori');
+  await partner.getByRole('button', { name: '交给她做' }).click();
+  const draft = page.getByRole('dialog', { name: '新建委托' });
+  await draft.getByLabel('工作目标').fill('校验域名');
+  await draft.getByLabel('验收条件').fill('草稿可以继续编辑');
+  await draft.getByText('权限与工作预算').click();
+  await draft.getByLabel('允许访问网络').check();
+  const hosts = draft.getByLabel('网页来源域名');
+  await hosts.fill('a'.repeat(256));
+  await draft.getByRole('button', { name: '提交委托' }).click();
+  await expect(draft.getByRole('alert')).toBeVisible();
+  expect(await submittedRequests(page)).toEqual([]);
+  await expect(hosts).toBeFocused();
+  await hosts.fill('docs.example.org');
+  await expect(draft.getByRole('button', { name: '提交委托' })).toBeEnabled();
+});
+
+test('3D nameplates show only the other-island status until the partner is released', async ({
+  page,
+}) => {
+  await openFixture(page, 'other');
+  await page.getByRole('button', { name: '3D 场景', exact: true }).click();
+  const plate = page.locator('.scene-label[data-character-id="mori"]');
+  await expect(plate).toBeVisible();
+  await expect(plate).toContainText('在其他岛工作');
+  await expect(plate).not.toContainText('另一岛私有');
+  await expect(plate).not.toHaveAttribute('data-task-id', /.+/);
+  await page.evaluate(() =>
+    (window as unknown as { leadFixture: FixtureState }).leadFixture.finishOtherTask('passed'),
+  );
+  await expect(plate).not.toContainText('在其他岛工作');
+});
+
+test('a slow bootstrap cannot restore an older working status over a newer event', async ({
+  page,
+}) => {
+  await openFixture(page, 'other');
+  await page.evaluate(() => {
+    const host = window.astrisle!;
+    const bootstrap = host.bootstrap;
+    host.bootstrap = async () => {
+      const stale = await bootstrap();
+      (window as unknown as { leadFixture: FixtureState }).leadFixture.finishOtherTask('passed');
+      return { ...stale, characters: stale.characters?.filter((p) => p.id !== 'partner-stale') };
+    };
+    host.submit = async () => ({ ok: false, code: 'invalid_lead', message: '名单已变更' });
+  });
+  const partner = await openPartner(page, '小满');
+  await partner.getByRole('button', { name: '交给她做' }).click();
+  const draft = page.getByRole('dialog', { name: '新建委托' });
+  await draft.getByLabel('工作目标').fill('刷新名单');
+  await draft.getByLabel('验收条件').fill('不覆盖新状态');
+  await draft.getByRole('button', { name: '提交委托' }).click();
+  await expect(draft.getByLabel('负责人')).toHaveAttribute('aria-invalid', 'true');
+  await draft.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByRole('region', { name: '当前伙伴名单' })).not.toContainText(
+    '在其他岛工作',
+  );
+});
+
 test('another island working status is private and still permits drafting', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openFixture(page, 'other');

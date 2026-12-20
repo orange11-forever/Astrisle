@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { submitSchema } from '@astrisle/contracts';
 import type { CommandResult, HostAPI, SubmitInput } from '@astrisle/contracts';
 
 export interface CommissionDraftFields {
@@ -139,6 +140,12 @@ export function createCommissionDrafts(publish: (session: DraftSession) => void 
         ...structuredClone(payload),
         requestId: samePayload ? requestId : crypto.randomUUID(),
       };
+      // The desktop enforces this same schema. A local validation error cannot be a lost receipt.
+      if (!submitSchema.safeParse(request).success) {
+        const message = '委托内容不符合提交要求，请检查负责人、目标、验收条件、工作范围和预算。';
+        save(payload.workspaceId, { ...draft, status: 'rejected', error: message });
+        return { ok: false, code: 'invalid_input', message };
+      }
       return sendRequest(request, draft, send);
     },
     async retry(send: HostAPI['submit']) {

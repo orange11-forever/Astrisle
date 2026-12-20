@@ -17,6 +17,9 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
   findArtifactVersion,
+  identifier,
+  budgetSchema,
+  submitSchema,
   isDailyNewsUrl,
   parseDailyNewsSettings,
   PARTNER_DIALOGUE_ERRORS,
@@ -33,14 +36,7 @@ import type {
 } from '@astrisle/contracts';
 import { CredentialStore } from './credentials';
 import { resolveDesktopPaths } from './paths';
-import {
-  identifier,
-  budgetSchema,
-  submitSchema,
-  canOpenExternally,
-  contentSecurityPolicy,
-  isTrustedSender,
-} from './security';
+import { canOpenExternally, contentSecurityPolicy, isTrustedSender } from './security';
 import { RuntimeBridge } from './runtime-bridge';
 import { comparePage, readPublishedPullRequest } from './git-pr-status';
 import type { GitDeliveryReceipt } from '@astrisle/contracts';
