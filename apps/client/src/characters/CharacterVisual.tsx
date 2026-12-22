@@ -14,7 +14,7 @@ import {
 import { shouldUseSyntheticDefaultCharacter } from './default-character-mode';
 import { configureModelTextureSampling, useSceneQuality } from '../render-quality';
 import { poseProceduralGait, sampleGaitHand } from './procedural-gait';
-import { poseDefaultCharacter, teaSip, type CharacterMotion } from './character-pose';
+import { poseDefaultCharacter, teaHeld, teaSip, type CharacterMotion } from './character-pose';
 import { createTeaCup, disposeTeaCup, placeTeaCup } from './tea-cup';
 export type { CharacterMotion } from './character-pose';
 type Props = {
@@ -22,6 +22,7 @@ type Props = {
   motionRef: RefObject<CharacterMotion>;
   reduced: boolean;
   accent?: string;
+  onTeaHeld?: (held: boolean) => void;
 };
 
 export function CharacterVisual(props: Props) {
@@ -76,6 +77,7 @@ function ProceduralFallbackCharacter({
   reduced,
   accent,
   reportIdentity,
+  onTeaHeld,
 }: Props & { reportIdentity: boolean }) {
   const color =
     accent || (profile.id === 'mori' ? '#497a75' : profile.id === 'luma' ? '#818ba9' : '#ceb8a1');
@@ -123,14 +125,15 @@ function ProceduralFallbackCharacter({
     poseDefaultCharacter(model, motionRef.current, reduced);
     const { leisure, carrying } = motionRef.current;
     parcel.visible = carrying && !leisure;
-    cup.visible = !reduced && leisure?.activity === 'tea' && leisure.blend > 0.45;
+    cup.visible = !reduced && teaHeld(leisure);
     if (cup.visible) {
       model.root.updateWorldMatrix(true, true);
       hand.getWorldPosition(handPoint);
       model.root.worldToLocal(handPoint);
-      placeTeaCup(cup, handPoint, -1, teaSip(leisure?.time ?? 0));
+      placeTeaCup(cup, handPoint, -1, leisure?.teaAction === 'sip' ? teaSip(leisure.time) : 0);
     }
-  });
+    onTeaHeld?.(cup.visible);
+  }, -1);
   return <primitive object={model.root} dispose={null} />;
 }
 
@@ -170,6 +173,7 @@ function ModelCharacter({
   identity,
   rotationY,
   fallback,
+  onTeaHeld,
 }: Props & {
   assetId: string;
   identity: string;
@@ -271,17 +275,25 @@ function ModelCharacter({
         strength: reduced ? 0 : strength,
         time: reduced ? 0 : time,
         working: !reduced && working,
-        leisure: reduced ? undefined : leisure,
+        leisure: reduced && leisure ? { ...leisure, time: 0, teaAction: 'rest' } : leisure,
       });
       if (heldCup.current) {
-        heldCup.current.visible = !reduced && leisure?.activity === 'tea' && leisure.blend > 0.45;
+        heldCup.current.visible = !reduced && teaHeld(leisure);
         if (heldCup.current.visible) {
           heldCup.current.visible = sampleGaitHand(loaded.root, handPoint);
-          placeTeaCup(heldCup.current, handPoint, 1, teaSip(leisure?.time ?? 0));
+          if (heldCup.current.visible)
+            placeTeaCup(
+              heldCup.current,
+              handPoint,
+              1,
+              leisure?.teaAction === 'sip' ? teaSip(leisure.time) : 0,
+            );
         }
       }
+      onTeaHeld?.(Boolean(heldCup.current?.visible));
       return;
     }
+    onTeaHeld?.(false);
     if (!mixer.current || !actions.current) return;
     if (reduced) {
       if (active.current) {
@@ -302,7 +314,7 @@ function ModelCharacter({
       active.current = next;
     }
     mixer.current.update(Math.min(delta, 0.05));
-  });
+  }, -1);
   if (!loaded) {
     if (fallback) {
       return (
@@ -312,6 +324,7 @@ function ModelCharacter({
           reduced={reduced}
           accent={accent}
           reportIdentity={Boolean(error)}
+          onTeaHeld={onTeaHeld}
         />
       );
     }

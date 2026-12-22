@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createBlueWhaleGirl } from './blue-whale-girl';
-import { poseDefaultCharacter, type CharacterMotion } from './character-pose';
+import { poseDefaultCharacter, teaHeld, type CharacterMotion } from './character-pose';
 
 const idle: CharacterMotion = { walking: false, working: false, carrying: false, time: 0 };
 it('seats the default character above the cushion and raises its tea hand, then restores its rest pose', () => {
@@ -38,5 +38,27 @@ it('keeps the swing grip still with reduced motion and releases both arms for wo
   expect(model.joints.leftArm.rotation.z).toBe(0);
   expect(model.joints.rightArm.rotation.z).toBe(0);
   expect(model.root.position.y).toBe(0);
+  model.dispose();
+});
+
+it('rests the cup during the wait, raises it for the active tea, and keeps the seated pose still in reduced motion', () => {
+  const model = createBlueWhaleGirl();
+  const pose = {
+    activity: 'tea',
+    blend: 1,
+    time: 2,
+    seatHeight: 0.55,
+    teaAction: 'rest',
+    gaze: 0.6,
+  } as const;
+  poseDefaultCharacter(model, { ...idle, leisure: pose }, true);
+  expect(model.root.position.y).toBeGreaterThan(0.25);
+  expect(teaHeld(pose)).toBe(false);
+  const arm = model.joints.rightArm.rotation.x;
+  poseDefaultCharacter(model, { ...idle, leisure: { ...pose, teaAction: 'sip' } }, false);
+  expect(model.joints.rightArm.rotation.x).toBeLessThan(arm);
+  expect(model.joints.head.rotation.y).toBeCloseTo(0.6);
+  expect(teaHeld({ ...pose, teaAction: 'sip' })).toBe(true);
+  expect(teaHeld({ ...pose, teaAction: 'place-cup', time: 12.4 })).toBe(false);
   model.dispose();
 });

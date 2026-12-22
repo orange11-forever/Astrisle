@@ -387,6 +387,32 @@
   overflow-wrap: anywhere;
 }
 
+.life-history {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.life-history h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  margin: 0;
+}
+.life-history p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.life-history time {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .partner-details-identity {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { MessageCircle, Plus } from 'lucide-react';
 import type { Task } from '@astrisle/contracts';
 import { Status } from './StudioPrimitives';
@@ -11,6 +11,9 @@ export function PartnerDetails({
   workingElsewhere,
   task,
   activity,
+  currentActivity,
+  activityId,
+  recent,
   onAssign,
   onAsk,
 }: {
@@ -21,6 +24,9 @@ export function PartnerDetails({
   workingElsewhere?: boolean;
   task?: Task;
   activity?: string;
+  currentActivity?: string;
+  activityId?: string;
+  recent?: ReactNode;
   onAssign: () => void;
   onAsk: () => void;
 }) {
@@ -38,7 +44,12 @@ export function PartnerDetails({
   }, [name]);
 
   return (
-    <section className="panel-card partner-details" ref={card} tabIndex={-1}>
+    <section
+      className="panel-card partner-details"
+      ref={card}
+      tabIndex={-1}
+      data-life-activity-id={activityId}
+    >
       <div className="partner-details-identity">
         <span className="partner-small custom-partner" aria-hidden="true">
           {[...name][0]}
@@ -53,7 +64,9 @@ export function PartnerDetails({
           <p>{task.title}</p>
         </div>
       ) : (
-        <p className="quiet">{activity ? `选中时活动 · ${activity}` : '暂未显示当前任务'}</p>
+        <p className="quiet">
+          {currentActivity || (activity ? `选中时活动 · ${activity}` : '暂未显示当前任务')}
+        </p>
       )}
       <div className="partner-details-actions">
         <button
@@ -73,6 +86,7 @@ export function PartnerDetails({
       </div>
       {!canAssign && <p className="quiet">{assignmentHint ?? '当前无法指派这位伙伴。'}</p>}
       {!canAsk && <p className="quiet">选择她参与的委托后，即可询问工作记录。</p>}
+      {recent}
     </section>
   );
 }

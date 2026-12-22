@@ -737,6 +737,29 @@ it('serializes user acceptance with a concurrent rework request for the same ver
   );
 });
 
+it('records distinct accepted revisions once each without duplicating the shared delivery', async () => {
+  const { runtime, workspace, id } = await fixture();
+  await runtime.setIslandView(workspace.id, 'clear', {
+    rosterIds: ['mori', 'luma'],
+    visible: false,
+    generation: 'acceptances',
+  });
+  for (const revision of [1, 2]) {
+    if (revision === 2)
+      expect((await runtime.revise(id, 'Publish the revised file', 1)).ok).toBe(true);
+    const snapshot = await waitForDelivery(runtime, id);
+    const current = snapshot.artifacts.filter((a) => a.validity === 'current').map((a) => a.id);
+    expect((await runtime.accept(id, current)).ok).toBe(true);
+    expect((await runtime.accept(id, current)).ok).toBe(true);
+    const view = await runtime.getIslandLife(workspace.id);
+    expect(view.memories.map((m) => m.kind)).toEqual(
+      Array(revision).fill('joint_delivery_accepted'),
+    );
+    expect(new Set(view.memories.map((m) => m.eventId)).size).toBe(revision);
+    expect(JSON.stringify(view)).not.toContain(id);
+  }
+}, 60000);
+
 it('starts a queued artifact rework after its author releases from another workspace', async () => {
   let authorStarted!: () => void;
   const otherAuthorStarted = new Promise<void>((resolve) => (authorStarted = resolve));

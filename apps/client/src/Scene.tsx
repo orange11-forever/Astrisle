@@ -14,8 +14,16 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Html, RoundedBox } from './scene-primitives';
 import * as THREE from 'three';
 import { DEFAULT_CHARACTERS } from '@astrisle/contracts';
-import type { CharacterId, CharacterProfile, ProjectSnapshot, Task } from '@astrisle/contracts';
-import { directScene, emptyDirector, placeSceneActors } from './director';
+import type {
+  CharacterId,
+  CharacterProfile,
+  LifeActivity,
+  LifeView,
+  PartnerPresence,
+  ProjectSnapshot,
+  Task,
+} from '@astrisle/contracts';
+import { directScene, emptyDirector, placeLifeActors, placeSceneActors } from './director';
 import type { SceneIntent } from './director';
 import { IslandLandscape } from './IslandLandscape';
 import { CharacterVisual } from './characters/CharacterVisual';
@@ -23,7 +31,7 @@ import type { CharacterMotion } from './characters/CharacterVisual';
 import { CosmicBackdrop, IslandSkyLighting } from './CosmicBackdrop';
 import type { IslandLight, IslandLightMode } from './island-daylight';
 import { useIslandLight } from './use-island-light';
-import { clearIslandWeather, type IslandWeather, type IslandWeatherMode } from './island-weather';
+import { type IslandWeather, type IslandWeatherMode } from './island-weather';
 import { useIslandWeather } from './use-island-weather';
 import { useWeatherAudio } from './island-weather-audio';
 import { IslandWeatherVisuals } from './IslandWeatherVisuals';
@@ -53,6 +61,7 @@ import {
   createWalker,
   getIslandCharacterHomes,
   islandStops,
+  lifeWalkTarget,
   type GroundPoint,
 } from './island-motion';
 import { Confetti } from './Confetti';
@@ -63,8 +72,10 @@ import { partnerLabel } from './partner-label';
 import {
   advanceLeisure,
   createLeisure,
+  lifeFacility,
   releaseLeisure,
   swingAngle,
+  teaAction,
   type LeisureWorld,
 } from './island-activities';
 import { FACILITIES, SWING_ROPE_LENGTH } from './island-facilities';
@@ -212,6 +223,7 @@ function Label({
   title,
   nameplate,
   home,
+  lifeActivity,
 }: {
   position: V3;
   children: ReactNode;
@@ -221,6 +233,7 @@ function Label({
   title?: string;
   nameplate: RefObject<HTMLButtonElement | null>;
   home: GroundPoint;
+  lifeActivity?: LifeActivity;
 }) {
   const portal = useContext(LabelPortal);
   return (
@@ -235,6 +248,9 @@ function Label({
         data-character-id={characterId}
         data-task-id={taskId}
         data-home-target={home.join(',')}
+        data-life-activity-id={lifeActivity?.id}
+        data-life-seat={lifeActivity?.seats[characterId]}
+        data-life-phase={lifeActivity?.phase}
       >
         {children}
       </button>
@@ -426,7 +442,8 @@ function Avatar({
   preview = false,
   profile,
   life,
-  weather = clearIslandWeather,
+  lifeActivity,
+  presence,
 }: {
   home: GroundPoint;
   target?: GroundPoint;
@@ -440,7 +457,8 @@ function Avatar({
   preview?: boolean;
   profile: CharacterProfile;
   life: LeisureWorld;
-  weather?: IslandWeather;
+  lifeActivity?: LifeActivity;
+  presence?: PartnerPresence;
 }) {
   const id = profile.id;
   const root = useRef<THREE.Group>(null);
@@ -455,19 +473,28 @@ function Avatar({
     walker.current = createWalker(id, home);
     walkerLife.current = life;
   }
-  const leisure = useMemo(() => createLeisure(id), [id]);
+  const leisure = useMemo(() => createLeisure(id), [id, life]);
   const [leisureLabel, setLeisureLabel] = useState('散步');
-  const activityLabel = workingElsewhere
-    ? '在其他岛工作'
-    : task
-      ? task.status === 'running'
-        ? '工作中'
-        : task.status === 'waiting_input'
-          ? '等待输入'
-          : task.status === 'waiting_approval'
-            ? '等待审批'
-            : '待命'
-      : leisureLabel;
+  const actualWork =
+    workingElsewhere ||
+    task?.status === 'running' ||
+    Boolean(presence && ['working', 'reviewing', 'busy_elsewhere'].includes(presence.state));
+  const activityLabel =
+    workingElsewhere || presence?.state === 'busy_elsewhere'
+      ? '在其他岛工作'
+      : presence?.state === 'reviewing'
+        ? '复核中'
+        : actualWork
+          ? '工作中'
+          : task?.status === 'waiting_input'
+            ? '等待输入'
+            : task?.status === 'waiting_approval'
+              ? '等待审批'
+              : presence?.state === 'waiting'
+                ? '等你确认'
+                : task && !lifeActivity
+                  ? '待命'
+                  : leisureLabel;
   const displayName = name ?? profile.displayName;
   const label = useRef('散步');
   useEffect(() => {
@@ -483,35 +510,76 @@ function Avatar({
     carrying: false,
     time: 0,
   });
-  const roaming =
-    !workingElsewhere &&
-    !preview &&
-    !intent &&
-    (!task || ['passed', 'cancelled'].includes(task.status));
+  const assignedActivity = !preview && !actualWork && !workingElsewhere ? lifeActivity : undefined;
+  const justResumed = useRef(true);
+  useEffect(() => {
+    if (!activity) justResumed.current = true;
+  }, [activity]);
+  const onTeaHeld = useCallback(
+    (held: boolean) => {
+      leisure.teaHeld = held;
+      if (nameplate.current) nameplate.current.dataset.teaHeld = String(held);
+    },
+    [leisure],
+  );
   useFrame((_, delta) => {
     if (!root.current || !walker.current) return;
-    advanceLeisure(leisure, delta, {
-      position: walker.current.position,
-      idle: roaming,
-      reduced: reduced || preview,
-      active: activity,
-      capable: motion.current.leisureCapable ?? false,
-      visitingHarbor: !!walker.current.harborVisit,
-      sheltering: weather.shelterNeeded,
-      reservations: life.reservations,
-    });
+    const assignedSeat = lifeFacility(assignedActivity, id);
+    const contactBlocked =
+      assignedSeat &&
+      [...life.states.values()].some(
+        (other) =>
+          other !== leisure && other.facility === assignedSeat && other.stage === 'leaving',
+      );
+    const walk = assignedActivity?.kind === 'walk' ? assignedActivity : undefined;
+    const wandering = id === 'user' && !preview && !reduced;
+    const state = walker.current;
+    const capable = motion.current.leisureCapable ?? false;
+    const walkPoint = walk ? lifeWalkTarget(walk.placeId) : undefined;
+    const goal = () =>
+      preview
+        ? home
+        : ((leisure.facility ? FACILITIES[leisure.facility].approach : undefined) ??
+          walkPoint ??
+          (!actualWork && !intent && !workingElsewhere && !task ? state.position : target));
+    // A visible software-rendered window can deliver just one frame per second.
+    // Catch up in small physical steps, excluding time spent hidden or between assignments.
+    const maxStep = assignedActivity && activity && !justResumed.current ? 1.5 : 0.25;
+    const frameTime = Number.isFinite(delta) ? Math.min(maxStep, Math.max(0, delta)) : 0;
+    justResumed.current = !activity;
+    const steps = Math.max(1, Math.ceil(frameTime / 0.05));
+    for (let step = 0; step < steps; step++) {
+      const previousBlend = leisure.blend;
+      advanceLeisure(leisure, frameTime / steps, {
+        position: state.position,
+        activity: assignedActivity,
+        reduced: reduced || preview,
+        active: activity,
+        capable,
+        contactBlocked: Boolean(contactBlocked),
+        reservations: life.reservations,
+      });
+      advanceWalker(state, frameTime / steps, {
+        roaming: wandering,
+        target: goal(),
+        reduced,
+        active: activity,
+        preview,
+      });
+      // Even at 1 FPS render the chair contact before settling into the final pose.
+      if (
+        frameTime > 0.25 &&
+        leisure.stage === 'settling' &&
+        previousBlend < 0.5 &&
+        leisure.blend >= 0.5
+      )
+        break;
+    }
     const facility = leisure.facility ? FACILITIES[leisure.facility] : undefined;
-    const walkingTarget = facility?.approach ?? target;
-    const wandering = roaming && !facility;
-    const state = advanceWalker(walker.current, delta, {
-      roaming: wandering,
-      target: walkingTarget,
-      reduced,
-      active: activity,
-      preview,
-    });
-    const weight = leisure.blend;
-    const angle = swingAngle(leisure);
+    const walkingTarget = goal();
+
+    const weight = capable && !preview ? leisure.blend : 0;
+    const angle = reduced || preview || !capable ? 0 : swingAngle(leisure);
     const sway = -SWING_ROPE_LENGTH * Math.sin(angle);
     const lift = SWING_ROPE_LENGTH * (1 - Math.cos(angle));
     root.current.position.set(
@@ -534,29 +602,57 @@ function Avatar({
     const atStation = state.route.length === 0 && weight === 0;
     const waitingOnModel = task?.status === 'running' && /model|response|等待/i.test(task.step);
     const working =
-      (workingElsewhere || task?.status === 'running') && (!id.startsWith('partner-') || atStation);
+      actualWork && (!id.startsWith('partner-') || atStation) && leisure.stage !== 'leaving';
     motion.current.walking = walking;
     motion.current.working = working;
     motion.current.carrying = !!intent;
     if (activity && !reduced) {
       const pace = waitingOnModel && working && !walking ? 0.35 : 1;
-      motion.current.time += Math.min(Math.max(delta, 0), 0.05) * pace;
+      motion.current.time += frameTime * pace;
     }
     motion.current.phase = state.phase;
     motion.current.strength = state.strength;
+    const action =
+      leisure.kind === 'tea' && (reduced || preview || !capable) ? 'rest' : teaAction(leisure);
+    const teaPeer = assignedActivity?.partnerIds.find((partnerId) => partnerId !== id);
+    const peerSeat = teaPeer ? assignedActivity?.seats[teaPeer] : undefined;
+    const peer =
+      peerSeat && Object.hasOwn(FACILITIES, peerSeat)
+        ? FACILITIES[peerSeat as keyof typeof FACILITIES]
+        : undefined;
+    const lookYaw =
+      facility && peer
+        ? Math.atan2(
+            peer.position[0] - facility.position[0],
+            peer.position[1] - facility.position[1],
+          )
+        : (facility?.yaw ?? state.yaw);
+    const gaze =
+      facility && peer
+        ? Math.atan2(Math.sin(lookYaw - facility.yaw), Math.cos(lookYaw - facility.yaw))
+        : 0;
     motion.current.leisure =
-      facility && weight > 0 && facility.activity !== 'shelter'
+      facility &&
+      leisure.kind &&
+      leisure.kind !== 'shelter' &&
+      leisure.kind !== 'walk' &&
+      capable &&
+      !preview &&
+      (weight > 0 || action === 'pull-chair')
         ? {
-            activity: facility.activity,
+            activity: leisure.kind,
             blend: weight,
             time: leisure.time,
             seatHeight: facility.seatHeight,
+            teaAction: action,
+            gaze,
           }
         : undefined;
+    const faceWeight = leisure.stage === 'enjoying' && !capable ? 1 : weight;
     const turn = facility
       ? Math.atan2(Math.sin(facility.yaw - state.yaw), Math.cos(facility.yaw - state.yaw))
       : 0;
-    root.current.rotation.y = preview ? 0 : state.yaw + turn * weight;
+    root.current.rotation.y = preview ? 0 : state.yaw + turn * faceWeight;
     if (seatPivot.current && seatOffset.current) {
       seatPivot.current.position.y = (facility?.seatHeight ?? 0) * weight;
       seatPivot.current.rotation.x = angle;
@@ -565,20 +661,35 @@ function Avatar({
     if (labelRoot.current)
       labelRoot.current.position.y =
         2.12 + Math.max(0, (facility?.seatHeight ?? 0) - 0.18) * weight;
-    const sheltering = Boolean(
-      facility?.sheltered && weather.shelterNeeded && leisure.stage !== 'leaving',
-    );
-    root.current.userData.activity = facility?.activity ?? 'walk';
+    const sheltering = Boolean(leisure.kind === 'shelter' && leisure.reservedSeat);
+    root.current.userData.activity = leisure.kind ?? 'walk';
+    root.current.userData.activityId = leisure.activityId;
+    root.current.userData.lifeSeat = leisure.reservedSeat;
+    root.current.userData.teaAction = action;
     root.current.userData.activityStage = leisure.stage;
     root.current.userData.activityBlend = weight;
     root.current.userData.working = working;
     root.current.userData.thinking = waitingOnModel && working;
     root.current.userData.sheltering = sheltering;
-    const shelterFacility = sheltering ? leisure.facility : undefined;
+    const shelterFacility = sheltering ? leisure.reservedSeat : undefined;
     root.current.userData.shelterFacility = shelterFacility;
     // Expose the live movement target and reservation on the projected nameplate without rerendering.
     const button = nameplate.current;
     if (button) {
+      button.dataset.activityStage = leisure.stage;
+      button.dataset.activityBlend = weight.toFixed(3);
+      button.dataset.teaAction = action;
+      button.dataset.scenePosition = root.current.position
+        .toArray()
+        .map((n) => n.toFixed(3))
+        .join(',');
+      button.dataset.teaHeld = String(leisure.teaHeld);
+      if (leisure.activityId) button.dataset.lifeActivityId = leisure.activityId;
+      else delete button.dataset.lifeActivityId;
+      if (leisure.phase) button.dataset.lifePhase = leisure.phase;
+      else delete button.dataset.lifePhase;
+      if (leisure.reservedSeat) button.dataset.lifeSeat = leisure.reservedSeat;
+      else delete button.dataset.lifeSeat;
       const destination = wandering ? undefined : walkingTarget.join(',');
       if (button.dataset.sceneTarget !== destination) {
         if (destination === undefined) delete button.dataset.sceneTarget;
@@ -608,35 +719,43 @@ function Avatar({
       : leisure.stage === 'approaching'
         ? `走向${facility!.name}`
         : leisure.stage === 'settling'
-          ? facility?.activity === 'tend'
+          ? leisure.kind === 'tend'
             ? '俯身察看'
-            : facility?.activity === 'shelter'
+            : leisure.kind === 'shelter'
               ? shelterSpotLabel
               : '坐下休息'
           : leisure.stage === 'leaving'
-            ? facility?.activity === 'tend'
+            ? leisure.kind === 'tend'
               ? '收手'
-              : facility?.activity === 'shelter'
+              : leisure.kind === 'shelter'
                 ? '离开避雨'
                 : '起身'
             : leisure.stage === 'enjoying'
-              ? facility!.activity === 'tend'
+              ? leisure.kind === 'tend'
                 ? '照看幼苗'
-                : facility!.activity === 'tea'
-                  ? '喝茶'
-                  : facility!.activity === 'swing'
+                : leisure.kind === 'tea'
+                  ? leisure.phase === 'approaching'
+                    ? '前往茶席'
+                    : leisure.phase === 'waiting'
+                      ? '等候茶伴'
+                      : '喝茶'
+                  : leisure.kind === 'swing'
                     ? '荡秋千'
-                    : facility!.activity === 'shelter'
+                    : leisure.kind === 'shelter'
                       ? shelterSpotLabel
                       : '小憩'
               : reduced
-                ? '空闲'
-                : walkingLabel;
+                ? walk
+                  ? '散步'
+                  : '空闲'
+                : walk && !state.route.length && Object.hasOwn(islandStops, walk.placeId)
+                  ? islandStops[walk.placeId as keyof typeof islandStops].name
+                  : walkingLabel;
     if (label.current !== description) {
       label.current = description;
       setLeisureLabel(description);
     }
-  }, -1);
+  }, -2);
   return (
     <group
       ref={root}
@@ -649,11 +768,17 @@ function Avatar({
     >
       <group ref={seatPivot}>
         <group ref={seatOffset}>
-          <CharacterVisual profile={profile} motionRef={motion} reduced={reduced} accent={color} />
+          <CharacterVisual
+            profile={profile}
+            motionRef={motion}
+            reduced={reduced || preview}
+            accent={color}
+            onTeaHeld={onTeaHeld}
+          />
         </group>
       </group>
       <GroundShadow />
-      {!preview && id !== 'user' && (
+      {id !== 'user' && (
         <group ref={labelRoot} position={[0, 2.12, 0]}>
           <Label
             position={[0, 0, 0]}
@@ -663,6 +788,7 @@ function Avatar({
             title={`查看${displayName}详情`}
             nameplate={nameplate}
             home={home}
+            lifeActivity={assignedActivity}
           >
             <b>{profile.displayName}</b>
             {displayName !== profile.displayName && (
@@ -683,6 +809,7 @@ const World = memo(function World({
   dailyNewsAvailable,
   onPartner,
   workingElsewhere,
+  lifeView,
   reduced,
   reset,
   fixed,
@@ -701,6 +828,7 @@ const World = memo(function World({
   dailyNewsAvailable?: boolean;
   onPartner: (partnerId: CharacterId, activity?: string) => void;
   workingElsewhere?: ReadonlySet<string>;
+  lifeView?: LifeView;
   reduced: boolean;
   reset: number;
   fixed: boolean;
@@ -768,6 +896,9 @@ const World = memo(function World({
     );
     return () => clearTimeout(timer);
   }, [intents, reduced]);
+  const lifePlacements = placeLifeActors(
+    lifeView?.workspaceId === workspaceId ? lifeView : undefined,
+  );
   const preview = roster.find(({ profile }) => profile.id === focus);
   if (preview) {
     const { profile, home, color } = preview;
@@ -781,12 +912,14 @@ const World = memo(function World({
         <directionalLight position={[x + 4, 3, z + 1]} intensity={0.7} color="#d2e9ff" />
         <CameraRig reset={reset} fixed={fixed} focusHome={home} reduced={reduced} />
         <Avatar
-          key={profile.id}
+          key={`portrait-${profile.id}`}
           profile={profile}
           life={life}
           home={home}
           color={color}
           reduced={reduced}
+          lifeActivity={lifePlacements.get(profile.id)?.activity}
+          presence={lifePlacements.get(profile.id)?.presence}
           preview
         />
         <mesh position={[x, -0.05, z]} receiveShadow>
@@ -829,7 +962,7 @@ const World = memo(function World({
         onVisitObservatory={district === 'observatory' ? undefined : onVisitObservatory}
         weather={weather}
       />
-      <IslandLeisure life={life} />
+      <IslandLeisure life={life} reduced={reduced} />
       {celebration != null && !reduced && <Confetti key={celebration} burst={celebration} />}
       <StudioDeck />
       <ToolStation
@@ -977,12 +1110,24 @@ const World = memo(function World({
           task={task}
           {...placements.get(id)!}
           reduced={reduced}
-          weather={weather}
-          workingElsewhere={workingElsewhere?.has(id)}
+          lifeActivity={lifePlacements.get(id)?.activity}
+          presence={lifePlacements.get(id)?.presence}
+          workingElsewhere={
+            lifePlacements.get(id)?.presence
+              ? lifePlacements.get(id)?.presence?.state === 'busy_elsewhere'
+              : workingElsewhere?.has(id)
+          }
           onClick={
             id === 'user'
               ? undefined
-              : (activity) => onPartner(id, workingElsewhere?.has(id) ? undefined : activity)
+              : (activity) =>
+                  onPartner(
+                    id,
+                    lifePlacements.get(id)?.presence?.state === 'busy_elsewhere' ||
+                      workingElsewhere?.has(id)
+                      ? undefined
+                      : activity,
+                  )
           }
         />
       ))}
@@ -1023,6 +1168,7 @@ export const StudioScene = memo(function StudioScene(props: {
   dailyNewsAvailable?: boolean;
   onPartner: (partnerId: CharacterId, activity?: string) => void;
   workingElsewhere?: ReadonlySet<string>;
+  lifeView?: LifeView;
   reduced: boolean;
   reset: number;
   fixed: boolean;

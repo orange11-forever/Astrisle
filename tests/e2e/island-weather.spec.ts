@@ -3,7 +3,7 @@ import { seedIslandLife } from '../fixtures/island-life';
 
 async function inspectWeatherScene(
   page: Page,
-  seconds = 0,
+  seconds: number | 'settle-orbit' = 0,
   until?: { shelteringCount?: number; id?: string; sheltering?: boolean; working?: boolean },
 ) {
   return page.evaluate(
@@ -16,7 +16,12 @@ async function inspectWeatherScene(
       const state = _roots.get(document.querySelector('canvas'))?.store.getState();
       if (!state) return null;
 
-      const steps = Math.round(seconds / 0.05);
+      // Damping belongs to OrbitControls. Advancing the entire world here also moves
+      // every character and changes the weather independently of the test clock.
+      if (seconds === 'settle-orbit') {
+        for (let i = 0; i < 200; i++) state.controls.update();
+      }
+      const steps = typeof seconds === 'number' ? Math.round(seconds / 0.05) : 0;
       for (let i = 0; i < steps; i++) {
         for (const subscriber of state.internal.subscribers) subscriber.ref.current(state, 0.05);
         if (until) {
@@ -44,8 +49,10 @@ async function inspectWeatherScene(
         }
       }
 
-      state.scene.updateMatrixWorld(true);
-      state.invalidate();
+      if (steps || seconds === 'settle-orbit') {
+        state.scene.updateMatrixWorld(true);
+        state.invalidate();
+      }
 
       const weather = state.scene.getObjectByName('island-weather');
       const clouds = state.scene.getObjectByName('weather-clouds');
@@ -105,6 +112,8 @@ test('observatory night shower fades stars under clouds, re-emerges on clearing,
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.addInitScript(() => {
+    // Keep the desktop viewport but use 1x rendering on software GPUs.
+    localStorage.setItem('astrisle-scene-quality', 'balanced');
     (window as unknown as { __ASTRISLE_WEATHER_TIME_MS__?: number }).__ASTRISLE_WEATHER_TIME_MS__ =
       0;
   });
@@ -119,17 +128,21 @@ test('observatory night shower fades stars under clouds, re-emerges on clearing,
   await expect(skySelect).toBeVisible();
   await skySelect.selectOption('night');
   await expect
-    .poll(async () => (await inspectWeatherScene(page, 0.1))?.camera.position[2] ?? 0)
+    .poll(async () => (await inspectWeatherScene(page))?.camera.position[2] ?? 0)
     .toBeLessThanOrEqual(-6.2);
 
-  // Rotate camera slightly, then step OrbitControls damping deterministically so slow CI GPUs settle immediately.
+  // One real drag preserves the full displacement without six intermediate draws.
+  const arrived = (await inspectWeatherScene(page))!;
   const canvas = page.locator('canvas');
   const box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.45);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.35, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.35);
   await page.mouse.up();
-  const afterOrbit = (await inspectWeatherScene(page, 10))!;
+  const afterOrbit = (await inspectWeatherScene(page, 'settle-orbit'))!;
+  expect(
+    Math.hypot(...afterOrbit.camera.position.map((v, i) => v - arrived.camera.position[i])),
+  ).toBeGreaterThan(0.05);
 
   // Switch to fixed-clock automatic weather cycle: 0ms (clear) -> 40s (rain) -> 68s (clearing) -> 85s (clear).
   const weatherSelect = page.getByLabel('观星台天气');
@@ -173,6 +186,8 @@ test('observatory night shower fades stars under clouds, re-emerges on clearing,
   expect(clearEnd.camera.target[0]).toBeCloseTo(afterOrbit.camera.target[0], 2);
   expect(clearEnd.camera.target[1]).toBeCloseTo(afterOrbit.camera.target[1], 2);
   expect(clearEnd.camera.target[2]).toBeCloseTo(afterOrbit.camera.target[2], 2);
+  for (let i = 0; i < 3; i++)
+    expect(clearEnd.camera.position[i]).toBeCloseTo(afterOrbit.camera.position[i], 2);
 
   // Reduced motion still renders identifiable rain streaks with silent audio.
   await page.getByRole('button', { name: '开启环境雨声' }).click();
@@ -219,6 +234,12 @@ test('two idle partners shelter separately during rain, task dispatch releases o
   await expect
     .poll(async () => (await inspectWeatherScene(page))?.weather?.shelterNeeded)
     .toBe(true);
+
+  for (const id of ['mori', 'luma'])
+    await expect(page.locator(`[data-character-id="${id}"]`)).toHaveAttribute(
+      'data-life-seat',
+      /glasshouse-aisle|glasshouse-porch|harbor-eave/,
+    );
 
   // Step fixed simulation time until both idle partners reach distinct shelters.
   const sheltered = (await inspectWeatherScene(page, 40, { shelteringCount: 2 }))!;

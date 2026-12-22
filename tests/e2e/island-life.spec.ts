@@ -62,25 +62,39 @@ async function selectCommission(page: Page) {
 test('idle companions move with real inferred bones and return to work without teleporting', async ({
   page,
 }) => {
+  await page.clock.install({ time: new Date(2026, 11, 20, 13) });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1000, height: 700 });
   await seedIslandLife(page, [...humanoidGlb()]);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const fiber = page.waitForResponse((response) =>
+    response.url().includes('/@react-three_fiber.js'),
+  );
   await page.goto('/');
+  const fiberUrl = (await fiber).url();
   await page.bringToFront();
-  await expect.poll(async () => (await sceneState(page))?.thigh).not.toBeUndefined();
-  const walking = (await sceneState(page, 'walk'))!;
+  await expect
+    .poll(async () => (await sceneState(page, undefined, fiberUrl))?.thigh)
+    .not.toBeUndefined();
+  const seat = page.locator('[data-character-id="mori"]');
+  await expect(seat).toHaveAttribute('data-life-seat', /tea-chair|tea-guest/);
+  const lifeActivity = await seat.getAttribute('data-life-activity-id');
+  expect(lifeActivity).toBeTruthy();
+  const walking = (await sceneState(page, 'walk', fiberUrl))!;
+  await page.clock.runFor(2_000);
   expect(walking.displacement).toBeGreaterThan(0.25);
   expect(walking.maxThighAngle).toBeGreaterThan(0.03);
   expect(walking.frame).toBeGreaterThan(0);
   await selectCommission(page);
-  const before = (await sceneState(page))!.position;
+  const before = (await sceneState(page, undefined, fiberUrl))!.position;
   await page.evaluate(() => (window as any).setLifeWorking());
   await expect(page.locator('.scene-label').filter({ hasText: 'Mori' })).toContainText('工作中');
-  const after = (await sceneState(page, 'firstWorkFrame'))!.position;
+  await expect(seat).not.toHaveAttribute('data-life-seat', /.+/);
+  await expect(seat).not.toHaveAttribute('data-life-activity-id', /.+/);
+  const after = (await sceneState(page, 'firstWorkFrame', fiberUrl))!.position;
   expect(Math.hypot(after[0] - before[0], after[2] - before[2])).toBeLessThan(0.3);
-  const returned = (await sceneState(page, 'desk'))!;
+  const returned = (await sceneState(page, 'desk', fiberUrl))!;
   expect(returned.maxStep).toBeLessThan(0.07);
   expect(Math.hypot(returned.position[0] + 3.45, returned.position[2] - 1.2)).toBeLessThan(0.04);
   const activity = page.getByRole('region', { name: '委托动态' });
@@ -89,21 +103,35 @@ test('idle companions move with real inferred bones and return to work without t
   await expect(page.locator('.task-detail')).toContainText('workspace_read');
   expect(errors).toEqual([]);
 });
-test('reduced motion keeps idle characters still and completed work offers a replayable bounded celebration', async ({
+test('reduced motion preserves the current life reservation and keeps characters still and completed work offers a replayable bounded celebration', async ({
   page,
 }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 20, 13));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await seedIslandLife(page, [...humanoidGlb()]);
+  const fiber = page.waitForResponse((response) =>
+    response.url().includes('/@react-three_fiber.js'),
+  );
   await page.goto('/');
-  await expect.poll(async () => (await sceneState(page))?.position).toBeDefined();
-  const initial = (await sceneState(page))!;
+  const fiberUrl = (await fiber).url();
+  await expect
+    .poll(async () => (await sceneState(page, undefined, fiberUrl))?.position)
+    .toBeDefined();
+  const mori = page.locator('[data-character-id="mori"]');
+  await expect(mori).toHaveAttribute('data-life-seat', /tea-chair|tea-guest/);
+  await expect(mori).toHaveAttribute('data-activity-stage', 'enjoying');
+  await expect(mori).toHaveAttribute('data-life-phase', 'approaching');
+  await expect(mori).toContainText('前往茶席');
+  const reservation = await mori.getAttribute('data-life-activity-id');
+  const initial = (await sceneState(page, undefined, fiberUrl))!;
   await page.waitForTimeout(400);
-  expect((await sceneState(page))!.position).toEqual(initial.position);
+  await expect(mori).toHaveAttribute('data-life-activity-id', reservation!);
+  expect((await sceneState(page, undefined, fiberUrl))!.position).toEqual(initial.position);
   await selectCommission(page);
   await expect(page.getByRole('button', { name: '庆祝一下' })).toHaveCount(0);
   await page.evaluate(() => (window as any).setLifeStatus('accepted'));
   await expect(page.getByRole('status').filter({ hasText: '委托已完成' })).toBeVisible();
-  expect((await sceneState(page))!.confetti).toBe(0);
+  expect((await sceneState(page, undefined, fiberUrl))!.confetti).toBe(0);
   await page.getByRole('button', { name: '庆祝一下' }).click();
   await expect(page.getByRole('status').filter({ hasText: '委托已完成' })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: '委托已完成' })).toHaveCount(0, {

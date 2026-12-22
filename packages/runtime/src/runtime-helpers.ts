@@ -54,6 +54,7 @@ export type RenderedOutput = { path: string; sha256: string; sourceVersionId: st
 
 export interface RunningEntry {
   commissionId: string;
+  taskId?: string;
   controller: AbortController;
   promise: Promise<void>;
 }

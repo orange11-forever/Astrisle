@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { teaSip, type LeisurePose } from './character-pose';
+import { teaGrip, teaSip, type LeisurePose } from './character-pose';
 import { inferHandLandmarks } from './hand-landmarks';
 
 const smooth = (a: number, b: number, value: number) => THREE.MathUtils.smoothstep(value, a, b);
@@ -330,6 +330,11 @@ export function poseProceduralGait(
   joints.head.rotation.z = Math.sin(time * 0.7) * 0.008 * strength;
   joints.head.rotation.x = 0;
   const leisure = motion.leisure;
+  if (leisure?.teaAction === 'pull-chair') {
+    joints['right-arm'].rotation.x = -0.6;
+    joints['right-forearm'].rotation.x = -0.3;
+    joints.head.rotation.x = 0.12;
+  }
   if (!leisure || leisure.blend <= 0) return;
   const weight = leisure.blend;
   if (leisure.activity === 'tend') {
@@ -347,7 +352,11 @@ export function poseProceduralGait(
       0.01
     : leisure.seatHeight + h * 0.025;
   joints.hips.position.y = THREE.MathUtils.lerp(joints.hips.position.y, seatedHip, weight);
-  const sip = leisure.activity === 'tea' ? teaSip(leisure.time) : 0;
+  const sip =
+    leisure.activity === 'tea' && (!leisure.teaAction || leisure.teaAction === 'sip')
+      ? teaSip(leisure.time)
+      : 0;
+  const gripWeight = leisure.activity === 'tea' ? teaGrip(leisure) : 0;
   for (const [index, side] of ['left', 'right'].entries()) {
     const thigh = joints[`${side}-thigh`],
       knee = joints[`${side}-knee`],
@@ -359,7 +368,11 @@ export function poseProceduralGait(
     const arm = joints[`${side}-arm`];
     arm.rotation.x = THREE.MathUtils.lerp(
       arm.rotation.x,
-      grip ? -0.6 : side === 'right' && leisure.activity === 'tea' ? -0.65 - sip * 0.45 : -0.2,
+      grip
+        ? -0.6
+        : side === 'right'
+          ? THREE.MathUtils.lerp(-0.2, -0.65 - sip * 0.45, gripWeight)
+          : -0.2,
       weight,
     );
     arm.rotation.z = grip ? (index ? 0.35 : -0.35) * weight : 0;
@@ -370,6 +383,8 @@ export function poseProceduralGait(
     );
   }
   joints.head.rotation.x = sip * 0.045 * weight;
+  if (leisure.activity === 'tea')
+    joints.head.rotation.y = THREE.MathUtils.clamp(leisure.gaze ?? 0, -0.65, 0.65) * weight;
 }
 
 export function disposeProceduralTemplate(root: THREE.Object3D) {

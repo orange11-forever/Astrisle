@@ -233,7 +233,7 @@ describe('persistence scalability and summary index', () => {
       .prepare('SELECT version FROM migrations ORDER BY version')
       .all()
       .map((row) => row.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
     const rows = inspectDb.prepare('SELECT id, summary_data FROM projects ORDER BY rowid').all();
     expect(rows).toHaveLength(3);
@@ -519,6 +519,41 @@ describe('persistence scalability and summary index', () => {
     expect(tables).toContain('partner_dialogues');
   });
 
+  it('upgrades a v8 database with v9 life tables without rewriting work history', async () => {
+    const dataRoot = await createDataRoot();
+    const { store, close: closeStore } = openStore(dataRoot);
+    const ws = makeWorkspace('ws-v9', 'Life Island');
+    store.addWorkspace(ws);
+    store.save(makeSnapshot(ws, 'comm-v9', 'accepted', { eventCount: 3 }));
+    closeStore();
+
+    const { db: legacy, close: closeLegacy } = openDb(join(dataRoot, 'astrisle.sqlite'));
+    legacy.exec(
+      'DROP TABLE island_memories; DROP TABLE island_life; DELETE FROM migrations WHERE version=9;',
+    );
+    const previousProject = legacy.prepare('SELECT * FROM projects').all();
+    const previousOutbox = legacy.prepare('SELECT * FROM outbox ORDER BY sequence').all();
+    closeLegacy();
+
+    const { store: upgraded, close: closeUpgraded } = openStore(dataRoot);
+    expect(upgraded.islandLife?.load(ws.id)).toBeUndefined();
+    expect(upgraded.findProject('comm-v9')?.commission.status).toBe('accepted');
+    closeUpgraded();
+
+    const { db: inspectDb } = openDb(join(dataRoot, 'astrisle.sqlite'));
+    expect(inspectDb.prepare('SELECT * FROM projects').all()).toEqual(previousProject);
+    expect(inspectDb.prepare('SELECT * FROM outbox ORDER BY sequence').all()).toEqual(
+      previousOutbox,
+    );
+    expect(
+      inspectDb
+        .prepare('SELECT version FROM migrations ORDER BY version')
+        .all()
+        .map((row) => row.version),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(inspectDb.prepare('SELECT count(*) AS n FROM island_life').get()?.n).toBe(0);
+    expect(inspectDb.prepare('SELECT count(*) AS n FROM island_memories').get()?.n).toBe(0);
+  });
   it('supports re-entrant nested transactions via SAVEPOINT with partial rollback isolation', async () => {
     const dataRoot = await createDataRoot();
     const { store } = openStore(dataRoot);
