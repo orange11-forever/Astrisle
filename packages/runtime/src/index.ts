@@ -48,7 +48,8 @@ import { GitDeliveryService } from '../../workspace/src/git-delivery';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from '../../contracts/src/git-delivery';
 import { assertPlainPath } from '../../executor/src/path-guard';
 import { complete, validateArguments, type Message } from './provider';
-import { createGitHubSkillTools, runtimeTools, peerTools } from './tools';
+import { createGitHubSkillTools, runtimeTools, peerTools, requestPlanAdjustment } from './tools';
+import { PlanAdjustments, heldForPlanChange, expireInvalidAdjustments } from './plan-adjustments';
 import { PeerConsultations, expireSupersededAdvice } from './peer-consultation';
 import {
   activeGitHubSkills,
@@ -269,6 +270,7 @@ class Runtime implements RuntimeService {
   private clock: RuntimeBudgetClock;
   private islands: IslandPresence;
   private peers: PeerConsultations;
+  private adjustments: PlanAdjustments;
   private ctx: RuntimeContext;
   constructor(private options: RuntimeOptions) {
     this.ownership = new RuntimeOwnership(options.dataRoot);
@@ -319,12 +321,16 @@ class Runtime implements RuntimeService {
         requireReconciliation: (id, taskId, runId, name) =>
           requireCallReconciliation(this.ctx, id, taskId, runId, name),
       };
-      this.peers = new PeerConsultations(this.ctx, this.clock);
+      this.peers = new PeerConsultations(this.ctx, this.clock, (id) =>
+        this.adjustments.leads.has(id),
+      );
+      this.adjustments = new PlanAdjustments(this.ctx, this.clock, this.peers.responding);
       this.islands = new IslandPresence(
         this.store,
         this.running,
         () => this.options.getCredentials(),
         this.peers.responding,
+        this.adjustments.leads,
       );
     } catch (error) {
       try {
@@ -366,6 +372,7 @@ class Runtime implements RuntimeService {
     s.commission.updatedAt = now();
   }
   private emit(s: ProjectSnapshot): void {
+    this.adjustments.observe(s);
     this.peers.observe(s);
     this.islands.observe(s);
     const applyOperations = this.writebacks?.list(s.workspace.id) ?? [];
@@ -400,6 +407,7 @@ class Runtime implements RuntimeService {
       );
       if (metadata?.operationId) s.events.at(-1)!.operationId = metadata.operationId;
       expireSupersededAdvice(s, this.ctx);
+      expireInvalidAdjustments(s, this.ctx);
       this.store.save(s);
       return s;
     });
@@ -941,6 +949,7 @@ class Runtime implements RuntimeService {
         'budget_updated',
         `Total limits updated: ${budget.maxSteps} steps, ${budget.maxMinutes} minutes, ${budget.maxRework} reworks`,
       );
+      expireInvalidAdjustments(s, this.ctx);
       this.store.save(s);
       committed = s;
       return result(true, '预算已保存；点击“继续”恢复任务');
@@ -952,6 +961,8 @@ class Runtime implements RuntimeService {
     const snapshot = this.store.projects().find((s) => s.requests.some((r) => r.id === requestId));
     if (!snapshot) return result(false, 'Request not found', 'not_found');
     const request = snapshot.requests.find((r) => r.id === requestId)!;
+    if (request.purpose === 'plan_adjustment')
+      return this.adjustments.answer(snapshot, request, answer, approve);
     if (request.status !== 'open')
       return result(false, 'Request already answered', 'already_answered');
     if (request.purpose === 'git_delivery') {
@@ -1020,6 +1031,7 @@ class Runtime implements RuntimeService {
     this.change(id, 'requirements_revised', instruction, (s) => {
       s.commission.goal += `\nRevision ${s.commission.revision + 1}: ${instruction}`;
       s.commission.revision++;
+      s.commission.planRevision = 0;
       s.commission.status = 'active';
       invalidateLineage(
         s,
@@ -1146,6 +1158,8 @@ class Runtime implements RuntimeService {
         commissionId: input.commissionId,
         requestId: input.requestId,
       };
+      expireSupersededAdvice(snapshot, this.ctx);
+      expireInvalidAdjustments(snapshot, this.ctx);
       this.store.save(snapshot);
       this.store.addReceipt(input.requestId, payload, success);
       committed = snapshot;
@@ -1469,8 +1483,9 @@ class Runtime implements RuntimeService {
         if (!this.planning.has(id)) this.startPlan(id);
         return;
       }
+      const held = heldForPlanChange(s);
       for (const agent of s.agents) {
-        const task = s.tasks.find((t) => t.agentId === agent.id && ready(t, s));
+        const task = s.tasks.find((t) => t.agentId === agent.id && !held.has(t.id) && ready(t, s));
         if (!task) continue;
         if (this.running.has(agent.id)) this.waitingForAgent.add(id);
         else this.startTask(id, task.id, agent.id);
@@ -1522,6 +1537,7 @@ class Runtime implements RuntimeService {
     this.launch(`plan:${id}`, id, (signal) => runCommissionPlanner(this.ctx, id, signal));
   }
   private startTask(id: string, taskId: string, agentId: string): void {
+    this.adjustments.preempt(agentId);
     this.peers.preempt(agentId);
     this.change(
       id,
@@ -1695,6 +1711,8 @@ class Runtime implements RuntimeService {
           }),
           activeGitHubSkills: appliedSkills.length ? appliedSkills : undefined,
           criteria: initial.commission.criteria,
+          planRevision: initial.commission.planRevision ?? 0,
+          futureTasks: this.adjustments.futureTasks(initial),
           task,
           ...(task.kind !== 'review' && {
             outputsAssignedToOtherTasks: otherTaskOutputs(initial, task).slice(0, 64),
@@ -1772,10 +1790,12 @@ class Runtime implements RuntimeService {
         return true;
       }),
       ...runtimeTools,
+      requestPlanAdjustment,
       ...(task.kind === 'review' ? [] : peerTools),
       ...skillTools,
     ];
     let proseNudges = 0;
+    let knownPlanRevision = initial.commission.planRevision ?? 0;
     while (!signal.aborted) {
       const s = this.store.get(id);
       if (s.commission.status !== 'active') return;
@@ -1787,6 +1807,16 @@ class Runtime implements RuntimeService {
       const callId = randomUUID();
       signal.throwIfAborted();
       if (!this.clock.reserveStep(id, callId, taskId)) return;
+      if (knownPlanRevision !== (s.commission.planRevision ?? 0)) {
+        knownPlanRevision = s.commission.planRevision ?? 0;
+        messages.push({
+          role: 'user',
+          content: JSON.stringify({
+            planRevision: knownPlanRevision,
+            futureTasks: this.adjustments.futureTasks(s),
+          }),
+        });
+      }
       removeExpiredAdvice(messages, s.consultations);
       compactMessagesForContext(messages);
       let response;
@@ -1840,19 +1870,26 @@ class Runtime implements RuntimeService {
               appliedSkills.push(outcome.skill);
               inheritedTaint = true;
             }
-          } else if (runtimeTools.includes(definition) || peerTools.includes(definition)) {
+          } else if (
+            runtimeTools.includes(definition) ||
+            peerTools.includes(definition) ||
+            definition === requestPlanAdjustment
+          ) {
             const peer = peerTools.includes(definition);
+            const adjustment = definition === requestPlanAdjustment;
             const runId = randomUUID();
             this.store.startCall(runId, id, taskId, {
-              kind: peer ? 'peer_tool' : 'runtime_tool',
+              kind: adjustment ? 'plan_adjustment_tool' : peer ? 'peer_tool' : 'runtime_tool',
               name: call.name,
               args: redactValue(call.args, this.extraSecrets()),
               revision: s.commission.revision,
             });
             try {
-              output = peer
-                ? await this.peers.execute(id, taskId, call, signal)
-                : await executeRuntimeTool(this.ctx, id, taskId, workPath, call);
+              output = adjustment
+                ? await this.adjustments.request(id, taskId, call.args, signal)
+                : peer
+                  ? await this.peers.execute(id, taskId, call, signal)
+                  : await executeRuntimeTool(this.ctx, id, taskId, workPath, call);
               this.store.endCall(runId, redactValue(output, this.extraSecrets()));
             } catch (error) {
               this.store.endCall(runId, {
@@ -1907,6 +1944,7 @@ class Runtime implements RuntimeService {
     this.clock.stop();
     this.dailyNews.close();
     this.dialogueShutdown.abort();
+    this.adjustments.close();
     for (const run of this.running.values()) run.controller.abort(new Error('Runtime closing'));
     await Promise.allSettled([
       ...pendingCommands,

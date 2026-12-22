@@ -67,6 +67,55 @@ export const peerTools: ToolDefinition[] = [
     'read',
   ),
 ];
+export const requestPlanAdjustment = tool(
+  'request_plan_adjustment',
+  'If new facts make future work incorrect or infeasible, explain the problem to the lead or planner. Supply the current planRevision and 1–4 evidenceIds (your own tool receipts) or consultationIds (your cited peer replies). No changes to work already started, permissions, outputs or goals. Continue your current assignment.',
+  {
+    reason: { ...string, maxLength: 800 },
+    planRevision: { type: 'integer', minimum: 0 },
+    evidenceIds: { ...strings, maxItems: 4 },
+    consultationIds: { ...strings, maxItems: 4 },
+  },
+  ['reason', 'planRevision'],
+  'read',
+);
+export const proposePlanAdjustment = tool(
+  'propose_plan_adjustment',
+  'Give one reasoned local adjustment. List only changed fields of editable tasks. To decline, return an empty changes array and explain why.',
+  {
+    rationale: { ...string, maxLength: 800 },
+    changes: {
+      type: 'array',
+      maxItems: 48,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['taskId'],
+        properties: {
+          taskId: string,
+          agentId: string,
+          title: { ...string, maxLength: 160 },
+          description: { ...string, maxLength: 2000 },
+          dependencies: {
+            type: 'array',
+            maxItems: 48,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['taskId', 'when'],
+              properties: {
+                taskId: string,
+                when: { type: 'string', enum: ['artifact_available', 'task_passed'] },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  ['rationale', 'changes'],
+  'read',
+);
 export const runtimeTools: ToolDefinition[] = [
   tool(
     'ask_input',

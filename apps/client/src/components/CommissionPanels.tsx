@@ -27,6 +27,11 @@ import { GitDeliveryPanel } from '../GitDeliveryPanel';
 import { WritebackHistory } from '../WritebackHistory';
 import { Empty, Status } from './StudioPrimitives';
 import { evidenceKindLabel, parseEvidenceDetail, taskKindLabel } from './evidence-format';
+import {
+  PlanAdjustmentHistory,
+  PlanAdjustmentRequest,
+  planAdjustmentStatus,
+} from './PlanAdjustments';
 
 type RunAction = (
   action: () => Promise<CommandResult | unknown>,
@@ -41,6 +46,7 @@ export const GoalPanel = memo(function GoalPanel({
   characterName,
   onOpenTask,
   onOpenVersion,
+  onOpenRequests,
   run,
 }: {
   snapshot: ProjectSnapshot;
@@ -50,6 +56,7 @@ export const GoalPanel = memo(function GoalPanel({
   characterName: (id: string) => string;
   onOpenTask: (taskId: string) => void;
   onOpenVersion: (artifactId: string, versionId: string) => void;
+  onOpenRequests: () => void;
   run: RunAction;
 }) {
   const passedCount = snapshot.tasks.filter((t) => t.status === 'passed').length;
@@ -87,6 +94,11 @@ export const GoalPanel = memo(function GoalPanel({
           </div>
         )}
       </div>
+      <PlanAdjustmentHistory
+        snapshot={snapshot}
+        characterName={characterName}
+        onOpenRequests={onOpenRequests}
+      />
       <CommissionActivity
         key={commissionId}
         snapshot={snapshot}
@@ -294,6 +306,7 @@ export const RequestsPanel = memo(function RequestsPanel({
   openRequests,
   busy,
   host,
+  characterName,
   run,
   onOpenArtifacts,
 }: {
@@ -301,6 +314,7 @@ export const RequestsPanel = memo(function RequestsPanel({
   openRequests: ProjectSnapshot['requests'];
   busy: boolean;
   host: Window['astrisle'];
+  characterName: (id: string) => string;
   run: RunAction;
   onOpenArtifacts: () => void;
 }) {
@@ -312,7 +326,16 @@ export const RequestsPanel = memo(function RequestsPanel({
         </Empty>
       ) : (
         openRequests.map((r) =>
-          r.purpose === 'git_delivery' ? (
+          r.purpose === 'plan_adjustment' ? (
+            <PlanAdjustmentRequest
+              key={r.id}
+              snapshot={snapshot}
+              characterName={characterName}
+              request={r}
+              busy={busy}
+              onAnswer={(answer, approve) => void run(() => host!.answer(r.id, answer, approve))}
+            />
+          ) : r.purpose === 'git_delivery' ? (
             <section className="request" key={r.id}>
               <h3>{r.title}</h3>
               <p>{r.detail}</p>
@@ -395,11 +418,22 @@ export const RequestsPanel = memo(function RequestsPanel({
           <summary>已处理的回复</summary>
           {snapshot.requests
             .filter((r) => r.status !== 'open')
-            .map((r) => (
-              <p key={r.id}>
-                {r.title} · {r.status === 'rejected' ? '已拒绝' : '已回复'}
-              </p>
-            ))}
+            .map((r) => {
+              const adjustment =
+                r.purpose === 'plan_adjustment'
+                  ? snapshot.planAdjustments?.find((item) => item.id === r.planAdjustmentId)
+                  : undefined;
+              return (
+                <p key={r.id}>
+                  {r.purpose === 'plan_adjustment' ? '计划调整审批' : r.title} ·{' '}
+                  {adjustment
+                    ? planAdjustmentStatus(adjustment)
+                    : r.status === 'rejected'
+                      ? '已拒绝'
+                      : '已回复'}
+                </p>
+              );
+            })}
         </details>
       )}
     </>

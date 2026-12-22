@@ -121,7 +121,14 @@ export class RuntimeBudgetClock {
     this.deps.emit(s);
   }
 
-  reserveStep(id: string, callId: string, taskId?: string, peer?: PeerConsultation): boolean {
+  reserveStep(
+    id: string,
+    callId: string,
+    taskId?: string,
+    purpose?: PeerConsultation | 'plan_adjustment_model',
+  ): boolean {
+    const peer = typeof purpose === 'object' ? purpose : undefined;
+    const adjusting = purpose === 'plan_adjustment_model';
     let reserved = false;
     const s = this.deps.store.transaction(() => {
       const s = this.deps.store.get(id);
@@ -146,17 +153,26 @@ export class RuntimeBudgetClock {
             s.events.at(-1)!.operationId = peer.id;
           }
           this.deps.store.startCall(callId, id, taskId, {
-            kind: peer ? 'peer_model' : taskId ? 'model' : 'plan',
+            kind: adjusting
+              ? 'plan_adjustment_model'
+              : peer
+                ? 'peer_model'
+                : taskId
+                  ? 'model'
+                  : 'plan',
+            ...(adjusting && { name: 'propose_plan_adjustment', revision: s.commission.revision }),
           });
           s.commission.stepsUsed++;
           this.deps.event(
             s,
             'model_step',
-            peer
-              ? 'Reserved one peer response'
-              : taskId
-                ? 'Agent requested next action'
-                : 'Requested a project plan',
+            adjusting
+              ? 'Requested a local plan adjustment'
+              : peer
+                ? 'Reserved one peer response'
+                : taskId
+                  ? 'Agent requested next action'
+                  : 'Requested a project plan',
           );
           reserved = true;
         }
@@ -165,7 +181,7 @@ export class RuntimeBudgetClock {
       return s;
     });
     this.syncClock(s);
-    if (!peer || reserved) this.deps.emit(s);
+    if (!purpose || reserved) this.deps.emit(s);
     return reserved;
   }
 

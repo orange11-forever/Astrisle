@@ -697,6 +697,189 @@
   line-height: 1.75;
 }
 
+/* Future-task plan adjustments */
+.plan-adjustment-history {
+  margin: 0 0 16px;
+}
+
+.plan-adjustment-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.plan-adjustment-heading h4 {
+  margin: 0;
+}
+
+.plan-adjustment-entry {
+  margin-bottom: 8px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.plan-adjustment-entry > summary {
+  align-items: flex-start;
+}
+
+.plan-adjustment-entry-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-adjustment-entry-title small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+
+.plan-adjustment-status {
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px 7px;
+}
+
+.plan-adjustment-status.is-proposed {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.plan-adjustment-status.is-applied {
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+
+.plan-adjustment-status.is-rejected {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.plan-adjustment-details {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.plan-adjustment-details h5 {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--ink);
+  margin: 12px 0 8px;
+}
+
+.plan-adjustment-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 10px 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.plan-adjustment-facts dt {
+  color: var(--muted);
+}
+
+.plan-adjustment-facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.plan-task-diff {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.plan-task-diff h5 {
+  margin: 0;
+  color: var(--ink-strong);
+}
+
+.plan-task-diff dl {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+}
+
+.plan-task-diff dt {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+.plan-diff-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.plan-diff-values > div {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 7px 8px;
+  border-radius: var(--radius-chip);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-diff-values small {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.plan-diff-before {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+}
+
+.plan-diff-after {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-ink);
+}
+
+.plan-adjustment-source {
+  border-top: 1px solid var(--divider);
+  padding: 7px 0;
+}
+
+.plan-adjustment-source summary > span {
+  min-width: 0;
+  color: var(--accent);
+}
+
+.plan-adjustment-source p {
+  margin: 5px 0;
+}
+
+.plan-adjustment-decision {
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-control);
+  white-space: pre-wrap;
+}
+
+.plan-adjustment-request .button-row {
+  margin-bottom: 0;
+}
+
 /* Evidence panel */
 .evidence {
   padding: 12px 14px;

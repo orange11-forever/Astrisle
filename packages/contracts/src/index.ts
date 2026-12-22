@@ -3,6 +3,8 @@ export { isSearchEndpoint, isSourceHostname } from './web-research';
 export { submitSchema, budgetSchema, identifier } from './submission';
 export * from './island-life';
 export * from './peer-consultation';
+export * from './plan-adjustment';
+import type { PlanAdjustment } from './plan-adjustment';
 import type { PeerConsultation, ReadProof } from './peer-consultation';
 import type {
   IslandWeatherMode,
@@ -160,7 +162,8 @@ export interface ProjectEvent {
   createdAt: string;
 }
 export interface UserRequest {
-  purpose?: 'git_delivery';
+  purpose?: 'git_delivery' | 'plan_adjustment';
+  planAdjustmentId?: string;
   id: string;
   commissionId: string;
   taskId?: string;
@@ -172,6 +175,8 @@ export interface UserRequest {
   createdAt: string;
 }
 export interface Commission {
+  /** Zero for an initial plan and commissions created before local plan changes. */
+  planRevision?: number;
   /** Stable partner ID in the submitted roster. Omitted for automatic assignment. */
   leadAgentId?: string;
   gitDeliveryRequested?: boolean;
@@ -198,6 +203,7 @@ export interface Commission {
   summary: string;
 }
 export interface ProjectSnapshot {
+  planAdjustments?: PlanAdjustment[];
   consultations?: PeerConsultation[];
   commission: Commission;
   workspace: Workspace;

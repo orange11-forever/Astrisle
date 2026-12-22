@@ -38,6 +38,10 @@ export class IslandPresence {
     private running: ReadonlyMap<string, RunningEntry>,
     credentials?: RuntimeOptions['getCredentials'],
     private consulting: ReadonlyMap<string, { commissionId: string; taskId: string }> = new Map(),
+    private planningLeads: ReadonlyMap<
+      string,
+      { commissionId: string; taskId: string }
+    > = new Map(),
   ) {
     this.life = new IslandLifeService(store, credentials, (workspaceId) => {
       if (!this.closed && this.session?.workspaceId === workspaceId) this.reconcile();
@@ -68,7 +72,7 @@ export class IslandPresence {
       if (current < 0) next.push(entry);
       else next[current] = entry;
     }
-    for (const [partnerId, call] of this.consulting) {
+    for (const [partnerId, call] of [...this.consulting, ...this.planningLeads]) {
       if (call.commissionId !== id || this.running.has(partnerId)) continue;
       const entry: PartnerPresence = {
         partnerId,

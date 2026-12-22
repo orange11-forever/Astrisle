@@ -589,6 +589,7 @@ export function App() {
     [openPanel],
   );
   const openEvidence = useCallback(() => openPanel('evidence'), [openPanel]);
+  const openRequestsPanel = useCallback(() => openPanel('requests'), [openPanel]);
   const openArtifacts = useCallback(() => openPanel('artifacts'), [openPanel]);
   const handleSelectArtifact = useCallback((id: string, checked: boolean) => {
     setAccepted((ids) => (checked ? [...ids, id] : ids.filter((item) => item !== id)));
@@ -1083,6 +1084,7 @@ export function App() {
                     characterName={characterName}
                     onOpenTask={openTask}
                     onOpenVersion={openArtifactPreview}
+                    onOpenRequests={openRequestsPanel}
                     run={run}
                   />
                 )}
@@ -1103,6 +1105,7 @@ export function App() {
                     openRequests={openRequests}
                     busy={busy}
                     host={host}
+                    characterName={characterName}
                     run={run}
                     onOpenArtifacts={openArtifacts}
                   />

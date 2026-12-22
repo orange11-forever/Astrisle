@@ -179,6 +179,7 @@ export class PeerConsultations {
   constructor(
     private ctx: RuntimeContext,
     private clock: RuntimeBudgetClock,
+    private leadIsPlanning: (id: string) => boolean = () => false,
   ) {}
 
   preempt(partnerId: string) {
@@ -299,7 +300,8 @@ export class PeerConsultations {
       const duplicate = previous.find((c) => c.key === key);
       if (duplicate) return replyFor(duplicate);
       if (previous.length >= 2) return { status: 'limit' };
-      if (flight || this.ctx.running.has(partnerId)) return { status: 'busy' };
+      if (flight || this.ctx.running.has(partnerId) || this.leadIsPlanning(partnerId))
+        return { status: 'busy' };
       const controller = new AbortController();
       const combined = AbortSignal.any([bounded, controller.signal]);
       const pending: Flight = { key, commissionId: id, taskId, controller };
