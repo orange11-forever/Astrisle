@@ -640,6 +640,16 @@ export class RuntimeStore {
       result: row.state === 'running' ? undefined : JSON.parse(row.data as string),
     };
   }
+  getCall(id: string): StoredCall | undefined {
+    const row = this.db.prepare('SELECT * FROM calls WHERE id=?').get(id);
+    return row && this.callRow(row);
+  }
+  taskIdsWithCalls(projectId: string): Set<string> {
+    const rows = this.db
+      .prepare('SELECT DISTINCT task_id FROM calls WHERE project_id=? AND task_id IS NOT NULL')
+      .all(projectId);
+    return new Set(rows.map((row) => String(row.task_id)));
+  }
   unknownCalls(): StoredCall[] {
     return this.db
       .prepare(

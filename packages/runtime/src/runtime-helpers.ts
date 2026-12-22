@@ -29,6 +29,8 @@ export const safelyInterruptibleCalls = new Set([
   'plan',
   'peer_tool',
   'peer_model',
+  'plan_adjustment_tool',
+  'plan_adjustment_model',
   githubSkillCallKind,
 ]);
 export const MAX_TOOL_RESULT_CHARS = 32_768;
@@ -216,24 +218,7 @@ export function compactMessagesForContext(
   }
 }
 
-export function hasTaintedUpstream(snapshot: ProjectSnapshot, taskId: string): boolean {
-  const byId = new Map(snapshot.tasks.map((t) => [t.id, t]));
-  const start = byId.get(taskId);
-  if (!start) return false;
-  const visited = new Set<string>([taskId]);
-  const queue = [...start.dependencies, ...(start.replacesTaskId ? [start.replacesTaskId] : [])];
-  while (queue.length) {
-    const currentId = queue.shift()!;
-    if (visited.has(currentId)) continue;
-    visited.add(currentId);
-    const current = byId.get(currentId);
-    if (!current) continue;
-    if (current.externalSkillTainted) return true;
-    for (const dep of current.dependencies) queue.push(dep);
-    if (current.replacesTaskId) queue.push(current.replacesTaskId);
-  }
-  return false;
-}
+export { hasTaintedUpstream } from '../../domain/src/plan-adjustment';
 
 export function executionEnvironment(scope: Scope, gitDeliveryRequested = false) {
   return {

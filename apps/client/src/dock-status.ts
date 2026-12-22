@@ -21,7 +21,9 @@ export function deriveDockAction(snapshot?: ProjectSnapshot): DockAction | null 
     return {
       summary:
         openRequests.length === 1
-          ? openRequests[0]!.title || '1 项问题或审批待处理'
+          ? openRequests[0]!.purpose === 'plan_adjustment'
+            ? '等待审批计划调整'
+            : openRequests[0]!.title || '1 项问题或审批待处理'
           : `${openRequests.length} 项问题或审批待处理`,
       actionLabel: `去处理（${openRequests.length}）`,
       targetPanel: 'requests',
@@ -70,6 +72,7 @@ export function commissionSummaryChanged(existing: Commission, incoming: Commiss
     existing.status !== incoming.status ||
     existing.title !== incoming.title ||
     existing.revision !== incoming.revision ||
+    existing.planRevision !== incoming.planRevision ||
     existing.stepsUsed !== incoming.stepsUsed ||
     existing.summary !== incoming.summary ||
     existing.budgetRevision !== incoming.budgetRevision

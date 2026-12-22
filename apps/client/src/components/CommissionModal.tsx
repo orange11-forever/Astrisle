@@ -284,6 +284,11 @@ export function CommissionModal({
               />
               先审阅计划，再开始执行
             </label>
+            <p className="field-hint">
+              {fields.review
+                ? '后续分工或依赖有调整时，也会先请你确认。'
+                : '未开工任务的计划调整通过校验后会自动生效。'}
+            </p>
             <div className="form-columns">
               <label>
                 最多步骤

@@ -1,5 +1,7 @@
 # 后续现代化功能
 
+[第 27A 阶段](stage-27a.md)支持伙伴依据执行回执或求助答复调整未开工的任务。可以在[局部调整计划](../../README.md#局部调整计划)查看审批方式和限制。项目笔记、技能中心与只读 MCP 服务仍待开发。
+
 第 26 阶段的源码已接入[点名指派](../../README.md#点名指派)、[本地生活与双人茶席](../../README.md#本地生活与双人茶席)、[伙伴求助](../../README.md#伙伴求助与独立复核)和[生活对话](../../README.md#生活对话与费用)。本地脚本与真实模型分开验收，详见[第 26 阶段验证记录](../validation/stage-26-hybrid.md)。
 
 [第 23 阶段](../validation/stage-23-handoff.md)补齐复核退回后的依赖重建、旧稿保留验证和四种桌面场景的成果对照。[第 23.5 阶段](../validation/2026-12-19-stage23-5-deepseek.md)修复了源稿交接和重复登记。DeepSeek Flash 最终一轮的 12 份 Office 成品均使用了正确的上游版本。Windows 安装包仍需单独验收。[第 23–25 阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [RC1 验收表](../validation/2026-12-19-rc1-windows.md)
