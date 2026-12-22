@@ -1204,6 +1204,17 @@
   color: var(--muted);
 }
 
+.scene-label .life-speech {
+  display: block;
+  border: 0;
+  padding: 4px 2px 1px;
+  max-width: 210px;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--scene-label-ink);
+}
+
 .scene-label-layer .scene-tool-label {
   opacity: 0;
   pointer-events: none;

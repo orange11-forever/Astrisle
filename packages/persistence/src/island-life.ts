@@ -1,5 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { islandLifePairKey, type LifeEvent, type LifeState } from '../../contracts/src/island-life';
+import {
+  islandLifePairKey,
+  isLifeText,
+  type LifeEvent,
+  type LifeReply,
+  type LifeState,
+} from '../../contracts/src/island-life';
 
 const MAX_MEMORIES = 30;
 const MEMORY_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -163,6 +169,19 @@ export function withoutMemories(
   };
 }
 
+function validStoredDialogue(reply: LifeReply, allowed: readonly string[]): boolean {
+  return (
+    Array.isArray(reply.lines) &&
+    reply.lines.length === 2 &&
+    new Set(reply.lines.map((line) => line?.partnerId)).size === 2 &&
+    reply.lines.every(
+      (line) => line && allowed.includes(line.partnerId) && isLifeText(line.text, 60),
+    ) &&
+    (reply.summary === undefined || isLifeText(reply.summary, 120)) &&
+    (reply.teaAgain === undefined || typeof reply.teaAgain === 'boolean')
+  );
+}
+
 export class LifeStore {
   constructor(
     private db: DatabaseSync,
@@ -261,12 +280,44 @@ export class LifeStore {
         const event = JSON.parse(row.data as string) as LifeEvent;
         const parsed = acceptLifeEvents(workspaceId, { at: 0, ids: [] }, [], [event]).events[0];
         if (!parsed) throw new Error('Invalid island memory');
+        if (event.dialogue) {
+          if (!validStoredDialogue(event.dialogue, parsed.partnerIds))
+            throw new Error('Invalid island dialogue');
+          parsed.dialogue = event.dialogue;
+        }
         return parsed;
       });
   }
 
   memories(workspaceId: string, nowMs: number): LifeEvent[] {
     return retainLifeMemories(this.allMemories(workspaceId), nowMs);
+  }
+
+  attachDialogue(
+    state: LifeState,
+    eventId: string,
+    reply: LifeReply,
+    expectedMemoryEpoch: number,
+  ): boolean {
+    return this.transaction(() => {
+      const prior = this.loadCheckpoint(state.workspaceId);
+      if (
+        !prior ||
+        prior.state.memoryEpoch !== expectedMemoryEpoch ||
+        state.memoryEpoch !== expectedMemoryEpoch ||
+        state.revision < prior.state.revision
+      )
+        return false;
+      const event = this.allMemories(state.workspaceId).find(
+        (memory) => memory.eventId === eventId,
+      );
+      if (!event || event.dialogue || !validStoredDialogue(reply, event.partnerIds)) return false;
+      this.db
+        .prepare('UPDATE island_memories SET data=? WHERE workspace_id=? AND event_id=?')
+        .run(JSON.stringify({ ...event, dialogue: reply }), state.workspaceId, eventId);
+      this.writeState(state, prior.watermark);
+      return true;
+    });
   }
 
   private writeState(state: LifeState, watermark: LifeWatermark): void {

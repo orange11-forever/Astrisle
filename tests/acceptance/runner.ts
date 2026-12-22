@@ -9,6 +9,7 @@ import { createRuntime, type RuntimeService } from '../../packages/runtime/src/i
 import { validateEndpoint } from '../../packages/runtime/src/provider';
 import { checkContext, checkDeliverables, checkPreservedFiles, fileHashes, sha256 } from './checks';
 import { checkCurrentPaths, checkRenderHandoffs } from './handoff';
+import { checkPeerProof } from './peer-checks';
 import { saveReport } from './report';
 import {
   scenarioSchema,
@@ -248,6 +249,10 @@ export async function runAcceptanceScenario(options: AcceptanceOptions): Promise
           : 'failed',
         detail: 'Original synthetic input must remain unchanged',
       });
+      if (specification.requirePeerCorrection) {
+        stage.snapshot = await runtime.snapshot(commissionId);
+        stage.checks.push(...checkPeerProof(stage));
+      }
       if (stage.checks.some((c) => c.status === 'failed'))
         throw new StopRun('failed', 'Independent deliverable verification failed');
       const accepted = await runtime.accept(

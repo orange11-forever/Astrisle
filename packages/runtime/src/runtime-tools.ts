@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ReadProof } from '../../contracts/src/index';
 import { readFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import { invalidateLineage } from '../../domain/src/index';
@@ -32,6 +33,7 @@ import {
 import {
   artifactInspectionTools,
   computePinnedHashes,
+  MAX_TOOL_RESULT_CHARS,
   now,
   OutcomeUnknownError,
   redactValue,
@@ -217,7 +219,7 @@ export async function executeExecutorTool(
   const pinned =
     task.kind === 'review'
       ? inputs
-      : render && typeof source === 'string'
+      : (render || call.name === 'inspect_delivery') && typeof source === 'string'
         ? s.artifacts.filter(
             (a) =>
               a.validity === 'current' &&
@@ -345,7 +347,22 @@ export async function executeExecutorTool(
       ? matching.filter((a) => resolve(workPath, source) === resolve(workPath, a.relativePath))
       : [];
   const evidenceId = randomUUID();
+  // Even a full executor read may exceed the smaller serialized model context.
+  // Mark both copies of its receipt incomplete before either can be reused.
+  if (
+    call.name === 'workspace_read' &&
+    output.ok &&
+    output.metadata?.readProof &&
+    JSON.stringify({ ...output, evidenceId, inputVersionIds: task.inputVersions }).length >
+      MAX_TOOL_RESULT_CHARS
+  ) {
+    output.metadata.readProof = { ...(output.metadata.readProof as ReadProof), complete: false };
+  }
   const persistedOutput = redactValue(output, ctx.extraSecrets());
+  const readProof =
+    call.name === 'workspace_read' && output.ok
+      ? (persistedOutput.metadata?.readProof as ReadProof | undefined)
+      : undefined;
   if (
     call.name === 'web_read' &&
     typeof output.metadata?.url === 'string' &&
@@ -368,6 +385,7 @@ export async function executeExecutorTool(
         id: evidenceId,
         kind: 'tool',
         summary: `${call.name}: ${output.ok ? 'success' : 'failure'}`,
+        ...(readProof && { readProof }),
         detail: JSON.stringify({
           runId,
           name: call.name,
@@ -384,7 +402,7 @@ export async function executeExecutorTool(
         createdAt: now(),
       });
     },
-    { taskId },
+    { taskId, operationId: evidenceId },
   );
   if (unknown) {
     ctx.requireReconciliation(id, taskId, runId, call.name);

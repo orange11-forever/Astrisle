@@ -14,6 +14,47 @@ const tool = {
   parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   effect: 'write' as const,
 };
+it.each([429, 500, 200, 0])(
+  'makes exactly one attempt for a bounded call after %s',
+  async (status) => {
+    let sends = 0;
+    const server = createServer((req, res) => {
+      sends++;
+      req.resume();
+      if (status === 0) return req.socket.destroy();
+      res.writeHead(status);
+      res.end('invalid response');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const provider = {
+        kind: 'openai-compatible' as const,
+        baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+        model: 'local',
+        apiKey: 'fixture',
+      };
+      await expect(
+        complete(provider, [{ role: 'user', content: 'hi' }], [], new AbortController().signal, {
+          maxAttempts: 1,
+        }),
+      ).rejects.toThrow();
+      expect(sends).toBe(1);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+);
+it('distinguishes incomplete token reports from measured zeroes without affecting work totals', () => {
+  const reply = (usage: unknown) =>
+    normalizeResponse('openai-compatible', { choices: [{ message: { content: 'ok' } }], usage });
+  expect(reply({ prompt_tokens: 5 })).toMatchObject({
+    usageIncomplete: true,
+    usage: { inputTokens: 5, outputTokens: 0 },
+  });
+  expect(reply({ prompt_tokens: 5, completion_tokens: 0 }).usageIncomplete).not.toBe(true);
+  expect(reply({}).usage).toBeUndefined();
+});
 it('normalizes real Chat Completions, Responses, Anthropic and Gemini tool calls', () => {
   const fixtures = [
     [

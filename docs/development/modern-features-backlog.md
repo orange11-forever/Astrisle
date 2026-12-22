@@ -1,6 +1,8 @@
 # 后续现代化功能
 
-[第 23 阶段](../validation/stage-23-handoff.md)补齐复核退回后的依赖重建、旧稿保留验证和四种桌面场景的成果对照。[第 23.5 阶段](../validation/2026-12-19-stage23-5-deepseek.md)修复了源稿交接和重复登记。DeepSeek Flash 最终一轮的 12 份 Office 成品均使用了正确的上游版本。下一步用同一个 Windows 安装包逐项验收。[第 23–25 阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [RC1 验收表](../validation/2026-12-19-rc1-windows.md)
+第 26 阶段的源码已接入[点名指派](../../README.md#点名指派)、[本地生活与双人茶席](../../README.md#本地生活与双人茶席)、[伙伴求助](../../README.md#伙伴求助与独立复核)和[生活对话](../../README.md#生活对话与费用)。本地脚本与真实模型分开验收，详见[第 26 阶段验证记录](../validation/stage-26-hybrid.md)。
+
+[第 23 阶段](../validation/stage-23-handoff.md)补齐复核退回后的依赖重建、旧稿保留验证和四种桌面场景的成果对照。[第 23.5 阶段](../validation/2026-12-19-stage23-5-deepseek.md)修复了源稿交接和重复登记。DeepSeek Flash 最终一轮的 12 份 Office 成品均使用了正确的上游版本。Windows 安装包仍需单独验收。[第 23–25 阶段计划](../superpowers/plans/2026-12-19-v01-rc1-roadmap.md) · [RC1 验收表](../validation/2026-12-19-rc1-windows.md)
 
 2026-11-23 调整了开发顺序。第十七阶段先优化岛屿，并扩建温室、潮池外岛和花港制帆巷。天气与日报邮箱接在这次扩建之后。[三区扩建记录](stage-17.md) · [后续开发规划](../superpowers/plans/2026-11-23-development-roadmap.md)
 

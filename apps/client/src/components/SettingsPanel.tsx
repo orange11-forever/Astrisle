@@ -7,6 +7,7 @@ import type { IslandThemeId } from '../islands';
 import { PartnerCreator } from '../PartnerCreator';
 import { PartnerSkills } from '../PartnerSkills';
 import { SceneQualitySelect, type SceneQuality } from '../render-quality';
+import { LifeSettingsPanel } from './LifeSettingsPanel';
 import { IslandThemeSelect, LightOptions, SelectPill, WeatherOptions } from './StudioPrimitives';
 
 const protocolPresets: Record<
@@ -40,6 +41,9 @@ export function SettingsPanel({
   onWeatherMode,
   weatherMuted,
   onWeatherMuted,
+  lifeBubbles,
+  onLifeBubbles,
+  visible,
   workspace,
   islandTheme,
   onIslandTheme,
@@ -60,6 +64,9 @@ export function SettingsPanel({
   onWeatherMode: (mode: IslandWeatherMode) => void;
   weatherMuted: boolean;
   onWeatherMuted: (muted: boolean) => void;
+  lifeBubbles: boolean;
+  onLifeBubbles: (enabled: boolean) => void;
+  visible: boolean;
   workspace?: Workspace;
   islandTheme?: IslandThemeId;
   onIslandTheme: (themeId?: IslandThemeId) => void;
@@ -86,6 +93,7 @@ export function SettingsPanel({
         {(
           [
             ['scene-preferences', '岛屿与场景'],
+            ['life-preferences', '生活对话与费用'],
             ['character-preferences', '角色外观'],
             ['model-preferences', '模型连接'],
           ] as const
@@ -146,7 +154,20 @@ export function SettingsPanel({
           <input type="checkbox" checked={reduced} onChange={(e) => onReduced(e.target.checked)} />
           减少角色动作
         </label>
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={lifeBubbles}
+            onChange={(e) => onLifeBubbles(e.target.checked)}
+          />
+          显示生活对话气泡
+        </label>
+        <p className="field-hint">气泡仅控制 3D 场景中的显示。自动生成与额度请在生活设置中调整。</p>
       </div>
+      <h4 id="life-preferences" tabIndex={-1} className="settings-heading">
+        生活对话与费用
+      </h4>
+      <LifeSettingsPanel host={host} provider={provider} busy={busy} visible={visible} />
       <h4 id="character-preferences" tabIndex={-1} className="settings-heading">
         角色外观与名称
       </h4>

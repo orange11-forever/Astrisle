@@ -14,6 +14,7 @@ const sceneQualityStorageKey = 'astrisle-scene-quality';
 const lightStorageKey = 'astrisle-island-light-mode';
 const weatherModeStorageKey = 'astrisle.weatherMode';
 const weatherMutedStorageKey = 'astrisle.weatherMuted';
+const lifeBubblesStorageKey = 'astrisle.lifeBubbles';
 const inspectorWidthStorageKey = 'astrisle.inspectorWidth';
 const validWeatherModes: readonly IslandWeatherMode[] = ['clear', 'auto', 'rain', 'clearing'];
 
@@ -147,6 +148,25 @@ export function useStudioPreferences(
     [onStorageError],
   );
 
+  const [lifeBubbles, setLifeBubbles] = useState(() => {
+    try {
+      return localStorage.getItem(lifeBubblesStorageKey) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const changeLifeBubbles = useCallback(
+    (enabled: boolean) => {
+      setLifeBubbles(enabled);
+      try {
+        localStorage.setItem(lifeBubblesStorageKey, String(enabled));
+      } catch {
+        onStorageError('气泡设置已应用到当前会话。无法保存到本机。');
+      }
+    },
+    [onStorageError],
+  );
+
   const [inspectorWidth, setInspectorWidthState] = useState<number>(() =>
     readStoredInspectorWidth(),
   );
@@ -183,6 +203,8 @@ export function useStudioPreferences(
     changeWeatherMode,
     weatherMuted,
     changeWeatherMuted,
+    lifeBubbles,
+    changeLifeBubbles,
     inspectorWidth,
     isInspectorWide,
     setInspectorWidth,

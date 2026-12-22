@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import type { ProjectSnapshot } from '@astrisle/contracts';
+import {
+  findArtifactVersion,
+  type ProjectSnapshot,
+  type PeerConsultation,
+} from '@astrisle/contracts';
 
 const eventLabels: Record<string, string> = {
   commission_created: '已创建委托',
@@ -39,7 +43,101 @@ const eventLabels: Record<string, string> = {
   runtime_closing: '运行时正在关闭',
   writeback_result: '写回或恢复已返回结果',
   writeback_inspected: '已核查写回记录',
+  peer_asked: '已发起伙伴求助',
+  peer_answered: '已收到伙伴答复',
+  peer_adopted: '已采纳伙伴意见',
+  peer_declined: '未采纳伙伴意见',
+  peer_expired: '咨询依据已过期',
+  peer_unavailable: '伙伴暂无法答复',
+  peer_stale: '咨询请求已失效',
+  peer_cancelled: '咨询已取消',
+  peer_timeout: '咨询已超时',
 };
+
+const consultationLabels: Record<PeerConsultation['status'], string> = {
+  pending: '等待答复',
+  answered: '已答复',
+  unavailable: '暂不可用',
+  stale: '依据已过期',
+  cancelled: '已取消',
+  timeout: '已超时',
+  adopted: '已采纳',
+  declined: '未采纳',
+  expired: '依据已过期',
+};
+
+function PeerActivity({
+  snapshot,
+  characterName,
+  onTask,
+  onVersion,
+}: {
+  snapshot: ProjectSnapshot;
+  characterName: (id: string) => string;
+  onTask: (id: string) => void;
+  onVersion: (artifactId: string, versionId: string) => void;
+}) {
+  if (!snapshot.consultations?.length) return null;
+  return (
+    <section aria-label="伙伴求助" className="peer-activity">
+      <h4>伙伴求助</h4>
+      <p className="quiet">咨询意见仅供任务判断，成果须经过独立复核。</p>
+      {[...snapshot.consultations].reverse().map((record) => (
+        <details key={record.id} className="peer-record">
+          <summary>
+            <strong>{record.question}</strong>
+            <span>
+              {characterName(record.askerId)} → {characterName(record.partnerId)} ·{' '}
+              {consultationLabels[record.status]}
+            </span>
+          </summary>
+          {record.answer && <p>{record.answer}</p>}
+          {record.citations && (
+            <p className="quiet">答复所引资料 · {record.citations.join('、') || '无'}</p>
+          )}
+          {record.decision && (
+            <p>
+              <b>{record.decision.adopted ? '采纳理由' : '未采纳理由'}</b> ·{' '}
+              {record.decision.reason}
+            </p>
+          )}
+          <h5>咨询时的资料</h5>
+          {record.evidence.map((evidence) => {
+            const artifact =
+              evidence.ref.kind === 'version'
+                ? findArtifactVersion(snapshot, evidence.ref.versionId)
+                : undefined;
+            return (
+              <div key={evidence.id} className="peer-source">
+                <p>
+                  <b>{evidence.id}</b> ·{' '}
+                  {evidence.ref.kind === 'read'
+                    ? (evidence.relativePath ?? '文件读取回执')
+                    : '成果版本'}
+                </p>
+                {artifact && evidence.ref.kind === 'version' && (
+                  <button type="button" onClick={() => onVersion(artifact.id, artifact.versionId)}>
+                    查看固定版本 · {artifact.name}
+                  </button>
+                )}
+                <p className="quiet">
+                  {evidence.ref.kind === 'version'
+                    ? `版本 ${evidence.ref.versionId}`
+                    : `回执 ${evidence.ref.evidenceId}`}
+                </p>
+                <pre>{evidence.excerpt}</pre>
+                <p className="quiet peer-hash">SHA-256 {evidence.sha256}</p>
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => onTask(record.taskId)}>
+            查看提问任务
+          </button>
+        </details>
+      ))}
+    </section>
+  );
+}
 
 const timestamp = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric',
@@ -54,16 +152,24 @@ export function CommissionActivity({
   snapshot,
   characterName,
   onTask,
+  onVersion,
 }: {
   snapshot: ProjectSnapshot;
   characterName: (id: string) => string;
   onTask: (id: string) => void;
+  onVersion: (artifactId: string, versionId: string) => void;
 }) {
   const [limit, setLimit] = useState(4);
   const events = snapshot.events.slice(-limit).reverse();
   return (
     <section aria-label="委托动态" className="commission-activity">
       <h4>委托动态</h4>
+      <PeerActivity
+        snapshot={snapshot}
+        characterName={characterName}
+        onTask={onTask}
+        onVersion={onVersion}
+      />
       {events.length === 0 && <p className="quiet">还没有运行记录。</p>}
       <ol>
         {events.map((event) => {

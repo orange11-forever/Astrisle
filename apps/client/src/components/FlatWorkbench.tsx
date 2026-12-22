@@ -9,8 +9,9 @@ import {
   Newspaper,
   Plus,
 } from 'lucide-react';
-import type { Bootstrap, ProjectSnapshot, Workspace, LifeView } from '@astrisle/contracts';
-import { islandActivityLabel, RecentIslandLife } from './IslandActivity';
+import type { Bootstrap, HostAPI, ProjectSnapshot, Workspace, LifeView } from '@astrisle/contracts';
+import { islandActivityLabel } from './IslandActivity';
+import { LifeJournal } from './LifeJournal';
 import type { Panel } from '../Scene';
 import { islandAppearance, type IslandThemeId } from '../islands';
 import { partnerLabel } from '../partner-label';
@@ -27,6 +28,7 @@ export function FlatWorkbench({
   snapshot,
   currentPartners,
   lifeView,
+  forgetLife,
   commissionPartners,
   openRequestsCount,
   artifactFamilyCount,
@@ -51,6 +53,7 @@ export function FlatWorkbench({
   snapshot?: ProjectSnapshot;
   currentPartners: readonly { id: string; name: string; workingElsewhere?: boolean }[];
   lifeView?: LifeView;
+  forgetLife?: HostAPI['forgetLife'];
   commissionPartners: ProjectSnapshot['agents'];
   openRequestsCount: number;
   artifactFamilyCount: number;
@@ -257,7 +260,12 @@ export function FlatWorkbench({
                     })}
                   </div>
                 </section>
-                <RecentIslandLife view={lifeView} name={characterName} />
+                <LifeJournal
+                  key={workspaceId}
+                  view={lifeView}
+                  name={characterName}
+                  forget={forgetLife}
+                />
                 {snapshot && (
                   <section className="flat-section-card" aria-label="委托伙伴状态">
                     <div className="flat-section-head">

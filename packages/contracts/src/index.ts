@@ -2,7 +2,15 @@
 export { isSearchEndpoint, isSourceHostname } from './web-research';
 export { submitSchema, budgetSchema, identifier } from './submission';
 export * from './island-life';
-import type { IslandWeatherMode, LifeView } from './island-life';
+export * from './peer-consultation';
+import type { PeerConsultation, ReadProof } from './peer-consultation';
+import type {
+  IslandWeatherMode,
+  LifeView,
+  LifeSettingsView,
+  LifeSettingsChange,
+  ForgetLifeInput,
+} from './island-life';
 import type { DailyNewsSettings, DailyNewsMailbox, DailyNewsIssue } from './daily-news';
 export * from './daily-news';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from './git-delivery';
@@ -111,6 +119,7 @@ export interface Task {
   error?: string;
 }
 export interface Evidence {
+  readProof?: ReadProof;
   id: string;
   kind: 'tool' | 'test' | 'review' | 'render' | 'note';
   summary: string;
@@ -189,6 +198,7 @@ export interface Commission {
   summary: string;
 }
 export interface ProjectSnapshot {
+  consultations?: PeerConsultation[];
   commission: Commission;
   workspace: Workspace;
   agents: AgentIdentity[];
@@ -445,6 +455,9 @@ export interface ApplyOperation {
   canRollback: boolean;
 }
 export interface HostAPI {
+  getLifeSettings(): Promise<LifeSettingsView>;
+  updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
+  forgetLife(input: ForgetLifeInput): Promise<CommandResult>;
   getIslandLife(workspaceId: string): Promise<LifeView>;
   setIslandView(workspaceId: string, weatherMode: IslandWeatherMode): Promise<LifeView>;
   onIslandLife(listener: (view: LifeView) => void): () => void;

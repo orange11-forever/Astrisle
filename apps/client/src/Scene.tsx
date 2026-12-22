@@ -444,6 +444,7 @@ function Avatar({
   life,
   lifeActivity,
   presence,
+  lifeSpeech,
 }: {
   home: GroundPoint;
   target?: GroundPoint;
@@ -459,6 +460,7 @@ function Avatar({
   life: LeisureWorld;
   lifeActivity?: LifeActivity;
   presence?: PartnerPresence;
+  lifeSpeech?: string;
 }) {
   const id = profile.id;
   const root = useRef<THREE.Group>(null);
@@ -795,6 +797,9 @@ function Avatar({
               <small>{displayName.slice(profile.displayName.length)}</small>
             )}
             <span>{activityLabel}</span>
+            {!preview && presence?.state === 'idle' && !actualWork && lifeSpeech && (
+              <span className="life-speech">{lifeSpeech}</span>
+            )}
           </Label>
         </group>
       )}
@@ -810,6 +815,7 @@ const World = memo(function World({
   onPartner,
   workingElsewhere,
   lifeView,
+  lifeBubbles = true,
   reduced,
   reset,
   fixed,
@@ -829,6 +835,7 @@ const World = memo(function World({
   onPartner: (partnerId: CharacterId, activity?: string) => void;
   workingElsewhere?: ReadonlySet<string>;
   lifeView?: LifeView;
+  lifeBubbles?: boolean;
   reduced: boolean;
   reset: number;
   fixed: boolean;
@@ -899,6 +906,35 @@ const World = memo(function World({
   const lifePlacements = placeLifeActors(
     lifeView?.workspaceId === workspaceId ? lifeView : undefined,
   );
+  const latestEvent =
+    lifeView?.workspaceId === workspaceId
+      ? lifeView.memories.reduce<(typeof lifeView.memories)[number] | undefined>(
+          (latest, entry) => (!latest || entry.occurredAt > latest.occurredAt ? entry : latest),
+          undefined,
+        )
+      : undefined;
+  const [speechNow, setSpeechNow] = useState(Date.now);
+  const speakUntil = (latestEvent?.occurredAt ?? 0) + 22000;
+  useEffect(() => {
+    setSpeechNow(Date.now());
+    const delay = speakUntil - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => setSpeechNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [speakUntil, workspaceId]);
+  const lifeSpeech = (id: string) => {
+    if (
+      !lifeBubbles ||
+      Math.max(speechNow, Date.now()) >= speakUntil ||
+      !latestEvent?.partnerIds.includes(id)
+    )
+      return undefined;
+    const generated = latestEvent.dialogue?.lines.find((line) => line.partnerId === id)?.text;
+    return (
+      generated ??
+      (latestEvent.kind === 'joint_delivery_accepted' ? '辛苦啦，合作愉快！' : '一起喝茶，真好。')
+    );
+  };
   const preview = roster.find(({ profile }) => profile.id === focus);
   if (preview) {
     const { profile, home, color } = preview;
@@ -1111,6 +1147,7 @@ const World = memo(function World({
           {...placements.get(id)!}
           reduced={reduced}
           lifeActivity={lifePlacements.get(id)?.activity}
+          lifeSpeech={lifeSpeech(id)}
           presence={lifePlacements.get(id)?.presence}
           workingElsewhere={
             lifePlacements.get(id)?.presence
@@ -1169,6 +1206,7 @@ export const StudioScene = memo(function StudioScene(props: {
   onPartner: (partnerId: CharacterId, activity?: string) => void;
   workingElsewhere?: ReadonlySet<string>;
   lifeView?: LifeView;
+  lifeBubbles?: boolean;
   reduced: boolean;
   reset: number;
   fixed: boolean;

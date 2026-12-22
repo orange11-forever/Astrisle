@@ -233,7 +233,7 @@ describe('persistence scalability and summary index', () => {
       .prepare('SELECT version FROM migrations ORDER BY version')
       .all()
       .map((row) => row.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
     const rows = inspectDb.prepare('SELECT id, summary_data FROM projects ORDER BY rowid').all();
     expect(rows).toHaveLength(3);
@@ -529,7 +529,7 @@ describe('persistence scalability and summary index', () => {
 
     const { db: legacy, close: closeLegacy } = openDb(join(dataRoot, 'astrisle.sqlite'));
     legacy.exec(
-      'DROP TABLE island_memories; DROP TABLE island_life; DELETE FROM migrations WHERE version=9;',
+      'DROP TABLE life_first_events; DROP TABLE life_calls; DROP TABLE life_settings; DROP TABLE life_requests; DROP TABLE island_memories; DROP TABLE island_life; DELETE FROM migrations WHERE version IN (9,10);',
     );
     const previousProject = legacy.prepare('SELECT * FROM projects').all();
     const previousOutbox = legacy.prepare('SELECT * FROM outbox ORDER BY sequence').all();
@@ -550,7 +550,7 @@ describe('persistence scalability and summary index', () => {
         .prepare('SELECT version FROM migrations ORDER BY version')
         .all()
         .map((row) => row.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(inspectDb.prepare('SELECT count(*) AS n FROM island_life').get()?.n).toBe(0);
     expect(inspectDb.prepare('SELECT count(*) AS n FROM island_memories').get()?.n).toBe(0);
   });

@@ -5,9 +5,34 @@ import {
   isTrustedSender,
   canOpenExternally,
   islandViewSchema,
+  lifeSettingsSchema,
+  forgetLifeSchema,
 } from '../../apps/desktop/src/security';
 
 describe('desktop privilege boundaries', () => {
+  it('accepts only explicit, revision-bound life settings and deletion scopes', () => {
+    const settings = { requestId: 'request', enabled: true, dailyLimit: 3, expectedRevision: 0 };
+    expect(lifeSettingsSchema.parse(settings)).toEqual(settings);
+    for (const extra of [
+      { dailyLimit: 11 },
+      { dailyLimit: 1.5 },
+      { expectedRevision: -1 },
+      { eventId: 'e' },
+    ])
+      expect(lifeSettingsSchema.safeParse({ ...settings, ...extra }).success).toBe(false);
+    const forget = { requestId: 'r', workspaceId: 'w', expectedMemoryEpoch: 0 };
+    expect(forgetLifeSchema.safeParse({ ...forget, scope: 'island' }).success).toBe(true);
+    expect(forgetLifeSchema.safeParse({ ...forget, scope: 'event', eventId: 'e' }).success).toBe(
+      true,
+    );
+    expect(forgetLifeSchema.safeParse({ ...forget, scope: 'event' }).success).toBe(false);
+    expect(forgetLifeSchema.safeParse({ ...forget, scope: 'island', eventId: 'e' }).success).toBe(
+      false,
+    );
+    expect(
+      forgetLifeSchema.safeParse({ ...forget, workspaceId: '../other', scope: 'island' }).success,
+    ).toBe(false);
+  });
   it('only accepts the selected island, weather and subscription token from the renderer', () => {
     const input = {
       workspaceId: 'w',

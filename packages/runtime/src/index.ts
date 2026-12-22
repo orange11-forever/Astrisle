@@ -15,6 +15,9 @@ import type {
   CommandResult,
   IslandWeatherMode,
   LifeView,
+  LifeSettingsView,
+  LifeSettingsChange,
+  ForgetLifeInput,
   DailyNewsIssue,
   DailyNewsMailbox,
   DailyNewsSettings,
@@ -45,7 +48,8 @@ import { GitDeliveryService } from '../../workspace/src/git-delivery';
 import type { GitDeliveryPreview, GitDeliveryReceipt } from '../../contracts/src/git-delivery';
 import { assertPlainPath } from '../../executor/src/path-guard';
 import { complete, validateArguments, type Message } from './provider';
-import { createGitHubSkillTools, runtimeTools } from './tools';
+import { createGitHubSkillTools, runtimeTools, peerTools } from './tools';
+import { PeerConsultations, expireSupersededAdvice } from './peer-consultation';
 import {
   activeGitHubSkills,
   discoveredGitHubRepositories,
@@ -53,7 +57,7 @@ import {
   githubSkillAuthorization,
   partnerWithoutSkillSettings,
 } from './github-skills';
-import { buildTaskContinuation, summarizeTaskEvidence } from './task-context';
+import { buildTaskContinuation, removeExpiredAdvice, summarizeTaskEvidence } from './task-context';
 import { budgetExhausted, validBudget } from './budget';
 import { RuntimeOwnership } from './ownership';
 import { answerPartnerQuestion, dialogueError, validateDialogueInput } from './partner-dialogue';
@@ -102,6 +106,10 @@ function pauseForMissingLead(s: ProjectSnapshot) {
 }
 
 export interface RuntimeService {
+  getLifeSettings(): Promise<LifeSettingsView>;
+  updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
+  forgetLife(input: ForgetLifeInput): Promise<CommandResult>;
+  lifeProviderChanged(): Promise<void>;
   getIslandLife(workspaceId: string): Promise<LifeView>;
   setIslandView(
     workspaceId: string,
@@ -182,6 +190,10 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
   }
   return {
     bootstrap: command(runtime.bootstrap),
+    getLifeSettings: command(runtime.getLifeSettings),
+    updateLifeSettings: command(runtime.updateLifeSettings),
+    forgetLife: command(runtime.forgetLife),
+    lifeProviderChanged: command(runtime.lifeProviderChanged),
     getIslandLife: command(runtime.getIslandLife),
     setIslandView: command(runtime.setIslandView),
     clearIslandView: command(runtime.clearIslandView),
@@ -256,6 +268,7 @@ class Runtime implements RuntimeService {
   private githubSkillClient: GitHubSkillClient;
   private clock: RuntimeBudgetClock;
   private islands: IslandPresence;
+  private peers: PeerConsultations;
   private ctx: RuntimeContext;
   constructor(private options: RuntimeOptions) {
     this.ownership = new RuntimeOwnership(options.dataRoot);
@@ -276,7 +289,6 @@ class Runtime implements RuntimeService {
         helperPath: options.applyHelperPath,
       });
       this.githubSkillClient = new GitHubSkillClient(options.githubSkillFetch);
-      this.islands = new IslandPresence(this.store, this.running);
       this.dailyNews = new DailyNewsScheduler(this.store, () => this.options.getCredentials());
       this.clock = new RuntimeBudgetClock({
         store: this.store,
@@ -307,6 +319,13 @@ class Runtime implements RuntimeService {
         requireReconciliation: (id, taskId, runId, name) =>
           requireCallReconciliation(this.ctx, id, taskId, runId, name),
       };
+      this.peers = new PeerConsultations(this.ctx, this.clock);
+      this.islands = new IslandPresence(
+        this.store,
+        this.running,
+        () => this.options.getCredentials(),
+        this.peers.responding,
+      );
     } catch (error) {
       try {
         store?.close();
@@ -347,6 +366,7 @@ class Runtime implements RuntimeService {
     s.commission.updatedAt = now();
   }
   private emit(s: ProjectSnapshot): void {
+    this.peers.observe(s);
     this.islands.observe(s);
     const applyOperations = this.writebacks?.list(s.workspace.id) ?? [];
     for (const listener of this.listeners)
@@ -364,6 +384,7 @@ class Runtime implements RuntimeService {
     metadata?: {
       taskId: string;
       artifactVersionId?: string;
+      operationId?: string;
     },
   ): ProjectSnapshot {
     const s = this.store.transaction(() => {
@@ -377,6 +398,8 @@ class Runtime implements RuntimeService {
         metadata ? s.tasks.find((t) => t.id === metadata.taskId) : undefined,
         metadata?.artifactVersionId,
       );
+      if (metadata?.operationId) s.events.at(-1)!.operationId = metadata.operationId;
+      expireSupersededAdvice(s, this.ctx);
       this.store.save(s);
       return s;
     });
@@ -384,6 +407,18 @@ class Runtime implements RuntimeService {
     if (type === 'delivery_ready' && s.commission.status === 'accepted') this.islands.delivered(s);
     this.emit(s);
     return s;
+  }
+  async getLifeSettings() {
+    return this.islands.getLifeSettings();
+  }
+  async updateLifeSettings(input: LifeSettingsChange) {
+    return this.islands.updateLifeSettings(input);
+  }
+  async forgetLife(input: ForgetLifeInput) {
+    return this.islands.forgetLife(input);
+  }
+  async lifeProviderChanged() {
+    await this.islands.providerChanged();
   }
   async getIslandLife(workspaceId: string) {
     return this.islands.get(workspaceId);
@@ -1487,6 +1522,7 @@ class Runtime implements RuntimeService {
     this.launch(`plan:${id}`, id, (signal) => runCommissionPlanner(this.ctx, id, signal));
   }
   private startTask(id: string, taskId: string, agentId: string): void {
+    this.peers.preempt(agentId);
     this.change(
       id,
       'task_started',
@@ -1662,6 +1698,18 @@ class Runtime implements RuntimeService {
           task,
           ...(task.kind !== 'review' && {
             outputsAssignedToOtherTasks: otherTaskOutputs(initial, task).slice(0, 64),
+            availablePeerIds: initial.agents
+              .filter((a) => a.id !== task.agentId && a.id !== 'user')
+              .map((a) => a.id),
+            priorConsultations: initial.consultations
+              ?.filter((c) => c.taskId === taskId)
+              .map((c) => ({
+                consultationId: c.id,
+                partnerId: c.partnerId,
+                question: c.question,
+                status: c.status,
+                refs: c.evidence.map((e) => e.ref),
+              })),
           }),
           environment: {
             ...executionEnvironment(
@@ -1724,6 +1772,7 @@ class Runtime implements RuntimeService {
         return true;
       }),
       ...runtimeTools,
+      ...(task.kind === 'review' ? [] : peerTools),
       ...skillTools,
     ];
     let proseNudges = 0;
@@ -1738,6 +1787,7 @@ class Runtime implements RuntimeService {
       const callId = randomUUID();
       signal.throwIfAborted();
       if (!this.clock.reserveStep(id, callId, taskId)) return;
+      removeExpiredAdvice(messages, s.consultations);
       compactMessagesForContext(messages);
       let response;
       try {
@@ -1790,16 +1840,19 @@ class Runtime implements RuntimeService {
               appliedSkills.push(outcome.skill);
               inheritedTaint = true;
             }
-          } else if (runtimeTools.some((t) => t.name === call.name)) {
+          } else if (runtimeTools.includes(definition) || peerTools.includes(definition)) {
+            const peer = peerTools.includes(definition);
             const runId = randomUUID();
             this.store.startCall(runId, id, taskId, {
-              kind: 'runtime_tool',
+              kind: peer ? 'peer_tool' : 'runtime_tool',
               name: call.name,
               args: redactValue(call.args, this.extraSecrets()),
               revision: s.commission.revision,
             });
             try {
-              output = await executeRuntimeTool(this.ctx, id, taskId, workPath, call);
+              output = peer
+                ? await this.peers.execute(id, taskId, call, signal)
+                : await executeRuntimeTool(this.ctx, id, taskId, workPath, call);
               this.store.endCall(runId, redactValue(output, this.extraSecrets()));
             } catch (error) {
               this.store.endCall(runId, {
@@ -1827,6 +1880,8 @@ class Runtime implements RuntimeService {
               signal,
               appliedSkills.length && call.name === 'web_read' ? approvedSourceUrls : undefined,
             );
+            if (definition.effect === 'write' || definition.effect === 'process')
+              await this.peers.recheckReads(id, taskId, signal);
           }
         } catch (e) {
           if (e instanceof OutcomeUnknownError) throw e;

@@ -1,4 +1,9 @@
-import type { ProjectSnapshot, Task, TokenUsage } from '../../contracts/src/index';
+import type {
+  PeerConsultation,
+  ProjectSnapshot,
+  Task,
+  TokenUsage,
+} from '../../contracts/src/index';
 import type { RuntimeStore } from '../../persistence/src/index';
 import { budgetExhausted } from './budget';
 import type { RunningEntry } from './runtime-helpers';
@@ -116,19 +121,42 @@ export class RuntimeBudgetClock {
     this.deps.emit(s);
   }
 
-  reserveStep(id: string, callId: string, taskId?: string): boolean {
+  reserveStep(id: string, callId: string, taskId?: string, peer?: PeerConsultation): boolean {
     let reserved = false;
     const s = this.deps.store.transaction(() => {
       const s = this.deps.store.get(id);
       this.settleTime(s);
       if (s.commission.status === 'active') {
         if (!budgetExhausted(s.commission)) {
-          this.deps.store.startCall(callId, id, taskId, { kind: taskId ? 'model' : 'plan' });
+          if (peer) {
+            const task = s.tasks.find((t) => t.id === taskId);
+            const previous = s.consultations?.filter((c) => c.taskId === taskId) ?? [];
+            if (
+              task?.status !== 'running' ||
+              task.agentId !== peer.askerId ||
+              peer.revision !== s.commission.revision ||
+              previous.length >= 2 ||
+              previous.some((c) => c.key === peer.key)
+            ) {
+              this.deps.store.save(s);
+              return s;
+            }
+            (s.consultations ??= []).push(peer);
+            this.deps.event(s, 'peer_asked', 'Requested a read-only second opinion', task);
+            s.events.at(-1)!.operationId = peer.id;
+          }
+          this.deps.store.startCall(callId, id, taskId, {
+            kind: peer ? 'peer_model' : taskId ? 'model' : 'plan',
+          });
           s.commission.stepsUsed++;
           this.deps.event(
             s,
             'model_step',
-            taskId ? 'Agent requested next action' : 'Requested a project plan',
+            peer
+              ? 'Reserved one peer response'
+              : taskId
+                ? 'Agent requested next action'
+                : 'Requested a project plan',
           );
           reserved = true;
         }
@@ -137,7 +165,7 @@ export class RuntimeBudgetClock {
       return s;
     });
     this.syncClock(s);
-    this.deps.emit(s);
+    if (!peer || reserved) this.deps.emit(s);
     return reserved;
   }
 

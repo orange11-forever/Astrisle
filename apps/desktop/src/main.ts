@@ -41,6 +41,9 @@ import {
   contentSecurityPolicy,
   isTrustedSender,
   islandViewSchema,
+  lifeSettingsSchema,
+  forgetLifeSchema,
+  validateProvider,
 } from './security';
 import { DesktopIslandSession } from './island-session';
 import { RuntimeBridge } from './runtime-bridge';
@@ -613,7 +616,15 @@ async function start() {
     return bridge.call('apply', operationId);
   });
   register('saveProvider', async (input) => {
-    const settings = await vault.save(input);
+    const parsed = validateProvider(input);
+    const prior = await vault.publicSettings();
+    if (
+      prior.kind !== parsed.kind ||
+      prior.baseUrl !== parsed.baseUrl ||
+      prior.model !== parsed.model
+    )
+      await bridge.call('lifeProviderChanged');
+    const settings = await vault.save(parsed);
     await bridge.call('setCredentials', await vault.credentials());
     return settings;
   });
@@ -647,6 +658,16 @@ async function start() {
   );
   register('getIslandLife', (...args) =>
     bridge.call('getIslandLife', z.tuple([identifier]).parse(args)[0]),
+  );
+  register('getLifeSettings', (...args) => {
+    z.tuple([]).parse(args);
+    return bridge.call('getLifeSettings');
+  });
+  register('updateLifeSettings', (...args) =>
+    bridge.call('updateLifeSettings', z.tuple([lifeSettingsSchema]).parse(args)[0]),
+  );
+  register('forgetLife', (...args) =>
+    bridge.call('forgetLife', z.tuple([forgetLifeSchema]).parse(args)[0]),
   );
   register('setIslandView', (...args) =>
     islandSession.select(z.tuple([islandViewSchema]).parse(args)[0]),
