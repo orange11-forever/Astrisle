@@ -10,6 +10,8 @@ const MAX_RETRY_AFTER_MS = 5_000;
 const RETRY_BASE_DELAYS_MS = [200, 500, 1000] as const;
 
 export interface CompleteOptions {
+  /** Paid one-shot requests opt out of the ordinary work retry policy. */
+  maxAttempts?: 1 | 3;
   timeoutMs?: number;
   maxResponseBytes?: number;
 }
@@ -31,6 +33,8 @@ export interface ModelResult {
   calls: Call[];
   native?: unknown;
   usage?: TokenUsage;
+  /** Work can still accumulate the known side, but cost summaries must not infer a zero. */
+  usageIncomplete?: boolean;
 }
 type Kind = ProviderInput['kind'];
 type Json = Record<string, any>;
@@ -74,15 +78,18 @@ function parseUsage(
   inputTokens: unknown,
   outputTokens: unknown,
   cachedTokens?: unknown,
-): TokenUsage | undefined {
+): Pick<ModelResult, 'usage' | 'usageIncomplete'> {
   const input = nonNegativeInt(inputTokens);
   const output = nonNegativeInt(outputTokens);
-  if (input === undefined && output === undefined) return undefined;
+  if (input === undefined && output === undefined) return {};
   const cached = nonNegativeInt(cachedTokens);
   return {
-    inputTokens: input ?? 0,
-    outputTokens: output ?? 0,
-    ...(cached !== undefined ? { cachedTokens: cached } : {}),
+    usage: {
+      inputTokens: input ?? 0,
+      outputTokens: output ?? 0,
+      ...(cached !== undefined ? { cachedTokens: cached } : {}),
+    },
+    ...((input === undefined || output === undefined) && { usageIncomplete: true }),
   };
 }
 function extractOpenAIText(content: unknown): string {
@@ -115,7 +122,7 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         call(c.id, c.function?.name, c.function?.arguments),
       ),
       native: m,
-      ...(usage ? { usage } : {}),
+      ...usage,
     };
   }
   if (kind === 'openai-responses') {
@@ -136,7 +143,7 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .filter((b) => b.type === 'function_call')
         .map((c) => call(c.call_id, c.name, c.arguments)),
       native: blocks,
-      ...(usage ? { usage } : {}),
+      ...usage,
     };
   }
   if (kind === 'anthropic') {
@@ -153,7 +160,7 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .join('\n'),
       calls: blocks.filter((b) => b.type === 'tool_use').map((c) => call(c.id, c.name, c.input)),
       native: blocks,
-      ...(usage ? { usage } : {}),
+      ...usage,
     };
   }
   if (kind === 'gemini') {
@@ -172,7 +179,7 @@ export function normalizeResponse(kind: Kind, payload: unknown): ModelResult {
         .filter((b) => b.functionCall)
         .map((c) => call(c.functionCall.id, c.functionCall.name, c.functionCall.args)),
       native: parts,
-      ...(usage ? { usage } : {}),
+      ...usage,
     };
   }
   throw new Error('Unsupported provider protocol');
@@ -564,7 +571,8 @@ export async function complete(
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
   const maxResponseBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
   const extraSecrets = settings.apiKey.length >= 8 ? [settings.apiKey] : undefined;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const maxAttempts = options.maxAttempts ?? 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     signal.throwIfAborted();
     const attemptTimeout = AbortSignal.timeout(timeoutMs);
     const attemptSignal = AbortSignal.any([signal, attemptTimeout]);
@@ -577,7 +585,7 @@ export async function complete(
         redirect: 'error',
       });
       if (!response.ok) {
-        if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+        if ((response.status === 429 || response.status >= 500) && attempt + 1 < maxAttempts) {
           await response.body?.cancel().catch(() => {});
           await delay(retryDelayMs(attempt, response.headers), signal);
           continue;
@@ -595,7 +603,10 @@ export async function complete(
       if (signal.aborted) throw e;
       const isTimeout = attemptTimeout.aborted || (e instanceof Error && e.name === 'TimeoutError');
       // No tool calls have escaped normalization when response JSON is malformed.
-      if (attempt < 2 && (e instanceof TypeError || e instanceof SyntaxError || isTimeout)) {
+      if (
+        attempt + 1 < maxAttempts &&
+        (e instanceof TypeError || e instanceof SyntaxError || isTimeout)
+      ) {
         await delay(retryDelayMs(attempt), signal);
         continue;
       }

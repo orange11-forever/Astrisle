@@ -10,6 +10,7 @@ import type {
 } from '../../contracts/src/index';
 import { DailyNewsStore } from './daily-news';
 import { LifeStore } from './island-life';
+import { LifeUsageStore } from './life-usage';
 export interface StoredCall {
   id: string;
   runtimeEpoch: number;
@@ -104,6 +105,7 @@ export class RuntimeStore {
   private transactionDepth = 0;
   readonly dailyNews: DailyNewsStore;
   readonly islandLife: LifeStore | undefined;
+  readonly lifeUsage: LifeUsageStore | undefined;
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, {
       recursive: true,
@@ -117,22 +119,32 @@ export class RuntimeStore {
       throw error;
     }
     try {
-      this.islandLife = this.transaction(
-        () =>
-          new LifeStore(this.db, (action) => {
-            // Never wait on a SQLite lock during an optional life checkpoint.
-            this.db.exec('PRAGMA busy_timeout=0');
-            try {
-              return this.transaction(action);
-            } finally {
-              this.db.exec('PRAGMA busy_timeout=5000');
-            }
-          }),
+      this.islandLife = this.lifeTransaction(
+        () => new LifeStore(this.db, (action) => this.lifeTransaction(action)),
       );
     } catch {
       this.islandLife = undefined;
     }
+    try {
+      this.lifeUsage = this.lifeTransaction(
+        () => new LifeUsageStore(this.db, (action) => this.lifeTransaction(action)),
+      );
+    } catch {
+      this.lifeUsage = undefined;
+    }
   }
+
+  /** Optional life writes must never wait for the shared database lock. */
+  lifeTransaction<T>(action: () => T): T {
+    if (this.transactionDepth > 0) return this.transaction(action);
+    this.db.exec('PRAGMA busy_timeout=0');
+    try {
+      return this.transaction(action);
+    } finally {
+      this.db.exec('PRAGMA busy_timeout=5000');
+    }
+  }
+
   private initialize(): void {
     this.db
       .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;

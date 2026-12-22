@@ -16,6 +16,10 @@ let credentials: (ProviderInput & { apiKey: string }) | null = null;
 const permitted = new Set([
   'bootstrap',
   'getIslandLife',
+  'getLifeSettings',
+  'updateLifeSettings',
+  'forgetLife',
+  'lifeProviderChanged',
   'setIslandView',
   'clearIslandView',
   'getDailyNewsMailbox',
@@ -99,7 +103,14 @@ port.on('message', async ({ data: request }) => {
       );
       value = { ready: true, pid: process.pid };
     } else if (request.method === 'setCredentials') {
-      credentials = request.args[0] as (ProviderInput & { apiKey: string }) | null;
+      const next = request.args[0] as (ProviderInput & { apiKey: string }) | null;
+      if (
+        credentials?.kind !== next?.kind ||
+        credentials?.baseUrl !== next?.baseUrl ||
+        credentials?.model !== next?.model
+      )
+        await service?.lifeProviderChanged();
+      credentials = next;
       value = true;
     } else {
       if (!service) throw new Error('Runtime has not initialized');

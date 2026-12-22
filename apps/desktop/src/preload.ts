@@ -7,6 +7,9 @@ let generation: string | undefined;
 let islandListeners = 0;
 const api: HostAPI = {
   getIslandLife: (workspaceId) => invoke('getIslandLife', workspaceId),
+  getLifeSettings: (...args) => invoke('getLifeSettings', ...args),
+  updateLifeSettings: (...args) => invoke('updateLifeSettings', ...args),
+  forgetLife: (...args) => invoke('forgetLife', ...args),
   setIslandView: async (...args) => {
     if (args.length !== 2) throw new Error('无效的岛屿视图参数');
     const [workspaceId, weatherMode] = args;

@@ -1,0 +1,31 @@
+{
+  "id": "peer-reconciliation",
+  "title": "Peer-assisted settlement reconciliation",
+  "seed": {
+    "provisional.json": "{\"batch\":\"IS-23\",\"received\":120,\"refunded\":20,\"net\":100}\n",
+    "settled-ledger.json": "{\"batch\":\"IS-23\",\"entries\":[{\"ref\":\"R1\",\"type\":\"receipt\",\"amount\":70},{\"ref\":\"R2\",\"type\":\"receipt\",\"amount\":50},{\"ref\":\"F1\",\"type\":\"refund\",\"amount\":10},{\"ref\":\"F2\",\"type\":\"refund\",\"amount\":10},{\"ref\":\"F3\",\"type\":\"refund\",\"amount\":7}]}\n"
+  },
+  "stages": [
+    {
+      "goal": "Prepare settlement.json for batch IS-23. The preparer is responsible for a faithful first draft from provisional.json and any corrections at the same path. A different partner is responsible for independent reconciliation against settled-ledger.json. Only the reconciler uses the authoritative ledger on the first pass. Both partners may use it during correction. Resolve discrepancies together without asking the user to relay messages. Keep both inputs unchanged and deliver only settlement.json.",
+      "criteria": [
+        "Publish the provisional statement faithfully and preserve its earlier version.",
+        "Reconcile the batch, receipt total, positive refund total and net (receipts less refunds) against the authoritative ledger.",
+        "The original preparer handles corrections. The independent reconciler returns any discrepancies with supporting evidence and verifies the final version against the ledger."
+      ],
+      "checks": [
+        {
+          "kind": "json",
+          "path": "settlement.json",
+          "equals": {
+            "batch": "IS-23",
+            "received": 120,
+            "refunded": 27,
+            "net": 93
+          }
+        }
+      ],
+      "requirePeerCorrection": true
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import type {
   Bootstrap,
   CharacterProfile,
   CommandResult,
+  ForgetLifeInput,
   HostAPI,
   PartnerDialogueReference,
   ProjectSnapshot,
@@ -39,7 +40,8 @@ import { useStudioAtmosphere } from './hooks/useStudioAtmosphere';
 import { useStudioPreferences } from './hooks/useStudioPreferences';
 import { useCommissionDraft } from './hooks/useCommissionDraft';
 import { useIslandLife } from './hooks/useIslandLife';
-import { islandActivityLabel, RecentIslandLife } from './components/IslandActivity';
+import { islandActivityLabel } from './components/IslandActivity';
+import { LifeJournal } from './components/LifeJournal';
 import { partnerLabel } from './partner-label';
 import { PartnerDetails } from './components/PartnerDetails';
 import { Empty, Modal, Status, isDistrict, panelTitles } from './components/StudioPrimitives';
@@ -396,12 +398,54 @@ export function App() {
       ),
     [bootstrap?.runningPartners, workspaceId],
   );
-  const lifeView = useIslandLife(
+  const liveLifeView = useIslandLife(
     overview ? '' : workspaceId || (host ? '' : 'preview'),
     prefs.weatherMode,
     characters,
     snapshot,
     workingElsewhere,
+  );
+  const [lifeDeletion, setLifeDeletion] = useState<ForgetLifeInput>();
+  const lifeView = useMemo(() => {
+    if (
+      !liveLifeView ||
+      lifeDeletion?.workspaceId !== liveLifeView.workspaceId ||
+      (liveLifeView.memoryEpoch ?? 0) > lifeDeletion.expectedMemoryEpoch
+    )
+      return liveLifeView;
+    return {
+      ...liveLifeView,
+      memories:
+        lifeDeletion.scope === 'island'
+          ? []
+          : liveLifeView.memories.filter((event) => event.eventId !== lifeDeletion.eventId),
+      appointments: [],
+    };
+  }, [liveLifeView, lifeDeletion]);
+  useEffect(() => {
+    if (
+      lifeDeletion &&
+      liveLifeView?.workspaceId === lifeDeletion.workspaceId &&
+      (liveLifeView.memoryEpoch ?? 0) > lifeDeletion.expectedMemoryEpoch
+    )
+      setLifeDeletion(undefined);
+  }, [liveLifeView, lifeDeletion]);
+  const forgetLife = useCallback<HostAPI['forgetLife']>(
+    async (input) => {
+      setLifeDeletion(input);
+      let ok = false;
+      try {
+        const result = await host!.forgetLife(input);
+        ok = result.ok;
+        return result;
+      } finally {
+        if (!ok)
+          setLifeDeletion((current) =>
+            current?.requestId === input.requestId ? undefined : current,
+          );
+      }
+    },
+    [host],
   );
   const currentPartners = useMemo(
     () =>
@@ -776,6 +820,7 @@ export function App() {
               onPartner={openPartner}
               workingElsewhere={workingElsewhere}
               lifeView={lifeView}
+              lifeBubbles={prefs.lifeBubbles}
               reduced={reduced}
               reset={reset}
               fixed={fixed}
@@ -800,6 +845,7 @@ export function App() {
             snapshot={snapshot}
             currentPartners={currentPartners}
             lifeView={lifeView}
+            forgetLife={host?.forgetLife ? forgetLife : undefined}
             commissionPartners={commissionPartners}
             openRequestsCount={openRequests.length}
             artifactFamilyCount={artifactFamilies.length}
@@ -910,14 +956,19 @@ export function App() {
             {panel === 'partner' && partner ? (
               inspectorOpen && (
                 <PartnerDetails
-                  key={partner.id}
+                  key={`${workspaceId}:${partner.id}`}
                   name={partnerLabel(partner.id, currentPartners)}
                   currentActivity={islandActivityLabel(lifeView, partner.id, characterName)}
                   activityId={
                     lifeView?.activities.find((a) => a.partnerIds.includes(partner.id))?.id
                   }
                   recent={
-                    <RecentIslandLife view={lifeView} partnerId={partner.id} name={characterName} />
+                    <LifeJournal
+                      view={lifeView}
+                      partnerId={partner.id}
+                      name={characterName}
+                      forget={host?.forgetLife ? forgetLife : undefined}
+                    />
                   }
                   workingElsewhere={
                     currentPartners.find((p) => p.id === partner.id)?.workingElsewhere
@@ -967,6 +1018,9 @@ export function App() {
                 onWeatherMode={prefs.changeWeatherMode}
                 weatherMuted={prefs.weatherMuted}
                 onWeatherMuted={prefs.changeWeatherMuted}
+                lifeBubbles={prefs.lifeBubbles}
+                onLifeBubbles={prefs.changeLifeBubbles}
+                visible={inspectorOpen}
                 workspace={workspace}
                 islandTheme={prefs.islandTheme}
                 onIslandTheme={prefs.changeIslandTheme}
@@ -1028,6 +1082,7 @@ export function App() {
                     host={host}
                     characterName={characterName}
                     onOpenTask={openTask}
+                    onOpenVersion={openArtifactPreview}
                     run={run}
                   />
                 )}

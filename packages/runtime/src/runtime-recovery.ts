@@ -18,13 +18,25 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
       ctx.store.transaction(() => ctx.store.save(snapshot));
     }
     const calls = unknown.filter((call) => call.projectId === snapshot.commission.id);
+    const abandoned = snapshot.consultations?.filter((c) => c.status === 'pending') ?? [];
+    for (const peer of abandoned) {
+      peer.status = 'cancelled';
+      ctx.event(
+        snapshot,
+        'peer_cancelled',
+        'Interrupted consultation was not replayed',
+        snapshot.tasks.find((t) => t.id === peer.taskId),
+      );
+      snapshot.events.at(-1)!.operationId = peer.id;
+    }
     const uncertain = calls.filter(
       (call) => !safelyInterruptibleCalls.has(call.request.kind ?? ''),
     );
     if (['accepted', 'cancelled', 'failed'].includes(snapshot.commission.status)) {
       const runningCalls = calls.filter((call) => call.state === 'running');
-      if (runningCalls.length) {
+      if (runningCalls.length || abandoned.length) {
         ctx.store.transaction(() => {
+          if (abandoned.length) ctx.store.save(snapshot);
           for (const call of runningCalls) {
             ctx.store.interruptCall(
               call.id,
@@ -78,6 +90,7 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
     if (
       ['active', 'cancelling'].includes(snapshot.commission.status) ||
       calls.length ||
+      abandoned.length ||
       snapshot.tasks.some((t) => t.status === 'running')
     ) {
       snapshot.commission.status = 'paused';
@@ -85,6 +98,7 @@ export function recoverRuntimeState(ctx: Pick<RuntimeContext, 'store' | 'event'>
         'Runtime restarted. Saved actions are available; inspect any unknown outcomes before resuming.';
       let changed =
         restoredGates ||
+        abandoned.length > 0 ||
         calls.some(
           (call) =>
             call.state === 'running' || safelyInterruptibleCalls.has(call.request.kind ?? ''),

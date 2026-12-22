@@ -413,6 +413,47 @@
   font-variant-numeric: tabular-nums;
 }
 
+.life-memory,
+.life-call-record,
+.peer-source {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.life-memory .life-dialogue-line {
+  display: block;
+  padding: 6px 8px;
+  margin-top: 4px;
+  background: var(--surface-raised, rgba(128, 128, 128, 0.08));
+  border-radius: 8px;
+}
+
+.life-call-record p,
+.peer-source p {
+  margin: 3px 0;
+}
+.life-call-records,
+.peer-activity {
+  overflow-wrap: anywhere;
+}
+.peer-record {
+  margin: 8px 0;
+}
+.peer-record summary {
+  cursor: pointer;
+}
+.peer-record summary > span {
+  display: block;
+}
+.peer-record .peer-source pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.peer-hash {
+  font-variant-numeric: tabular-nums;
+}
+
 .partner-details-identity {
   display: flex;
   align-items: center;

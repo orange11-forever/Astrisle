@@ -67,6 +67,7 @@ export const scenarioSchema = z
             goal: z.string().min(1).max(32000),
             criteria: z.array(z.string().min(1).max(2000)).min(1).max(30),
             checks: z.array(checkSchema).min(1).max(50),
+            requirePeerCorrection: z.boolean().optional(),
             preserveFromPrevious: z.array(relativePath).min(1).max(50).optional(),
             renderHandoffs: z
               .array(renderHandoffSchema)

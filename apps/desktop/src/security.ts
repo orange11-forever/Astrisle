@@ -8,6 +8,23 @@ export const islandViewSchema = z.strictObject({
   generation: z.uuid(),
 });
 
+export const lifeSettingsSchema = z.strictObject({
+  requestId: identifier,
+  expectedRevision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  dailyLimit: z.number().int().min(0).max(10),
+});
+
+const forgetLifeBase = {
+  requestId: identifier,
+  workspaceId: identifier,
+  expectedMemoryEpoch: z.number().int().nonnegative(),
+};
+export const forgetLifeSchema = z.discriminatedUnion('scope', [
+  z.strictObject({ ...forgetLifeBase, scope: z.literal('event'), eventId: identifier }),
+  z.strictObject({ ...forgetLifeBase, scope: z.literal('island') }),
+]);
+
 const providerSchema = z
   .object({
     kind: z.enum(['openai-compatible', 'openai-responses', 'anthropic', 'gemini']),

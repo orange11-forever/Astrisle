@@ -40,6 +40,7 @@ export const GoalPanel = memo(function GoalPanel({
   host,
   characterName,
   onOpenTask,
+  onOpenVersion,
   run,
 }: {
   snapshot: ProjectSnapshot;
@@ -48,6 +49,7 @@ export const GoalPanel = memo(function GoalPanel({
   host: Window['astrisle'];
   characterName: (id: string) => string;
   onOpenTask: (taskId: string) => void;
+  onOpenVersion: (artifactId: string, versionId: string) => void;
   run: RunAction;
 }) {
   const passedCount = snapshot.tasks.filter((t) => t.status === 'passed').length;
@@ -90,6 +92,7 @@ export const GoalPanel = memo(function GoalPanel({
         snapshot={snapshot}
         characterName={characterName}
         onTask={onOpenTask}
+        onVersion={onOpenVersion}
       />
       <h4>验收条件</h4>
       <ul className="criteria">

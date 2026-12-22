@@ -24,12 +24,19 @@ export { agents };
 export const now = () => new Date().toISOString();
 export const webSourcesUnverified = 'web_sources_unverified';
 export const interruptedTitle = 'Inspect interrupted task';
-export const safelyInterruptibleCalls = new Set(['model', 'plan', githubSkillCallKind]);
+export const safelyInterruptibleCalls = new Set([
+  'model',
+  'plan',
+  'peer_tool',
+  'peer_model',
+  githubSkillCallKind,
+]);
 export const MAX_TOOL_RESULT_CHARS = 32_768;
 export const MAX_CONTEXT_CHARS = 120_000;
 export const COMPACT_TOOL_HEAD_CHARS = 600;
 export const TOOL_OUTPUT_TRUNCATED_MARKER = '\n[tool output truncated for model context]\n';
 export const PRESERVED_TOOL_KEYS = [
+  'consultationId',
   'ok',
   'code',
   'evidenceId',
@@ -74,6 +81,7 @@ export interface RuntimeContext {
     metadata?: {
       taskId: string;
       artifactVersionId?: string;
+      operationId?: string;
     },
   ): ProjectSnapshot;
   emit(s: ProjectSnapshot): void;

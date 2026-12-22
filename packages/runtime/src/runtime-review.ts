@@ -125,6 +125,7 @@ export async function executeReviewSubmission(
       !validEvidence)
   )
     verdict = 'unable_to_verify';
+  const reviewId = randomUUID();
   ctx.change(
     id,
     'review_submitted',
@@ -132,7 +133,7 @@ export async function executeReviewSubmission(
     (s) => {
       const t = s.tasks.find((t) => t.id === taskId)!;
       s.evidence.push({
-        id: randomUUID(),
+        id: reviewId,
         kind: 'review',
         summary: String(args.summary),
         detail: JSON.stringify({
@@ -219,6 +220,7 @@ export async function executeReviewSubmission(
     },
     {
       taskId,
+      operationId: reviewId,
     },
   );
   return {

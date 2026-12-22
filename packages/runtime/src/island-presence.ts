@@ -3,6 +3,9 @@ import type {
   LifeView,
   PartnerPresence,
   ProjectSnapshot,
+  RuntimeOptions,
+  LifeSettingsChange,
+  ForgetLifeInput,
 } from '../../contracts/src/index';
 import { lifeInput, projectPresence } from '../../domain/src/island-presence';
 import type { RuntimeStore } from '../../persistence/src/index';
@@ -28,12 +31,17 @@ export class IslandPresence {
   private view?: LifeView;
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
+  private queuedWork = false;
 
   constructor(
     private store: RuntimeStore,
     private running: ReadonlyMap<string, RunningEntry>,
+    credentials?: RuntimeOptions['getCredentials'],
+    private consulting: ReadonlyMap<string, { commissionId: string; taskId: string }> = new Map(),
   ) {
-    this.life = new IslandLifeService(store);
+    this.life = new IslandLifeService(store, credentials, (workspaceId) => {
+      if (!this.closed && this.session?.workspaceId === workspaceId) this.reconcile();
+    });
   }
 
   subscribe(listener: Listener) {
@@ -55,6 +63,18 @@ export class IslandPresence {
         commissionId: id,
         taskId: run.taskId,
         state: task?.kind === 'review' ? 'reviewing' : 'working',
+      };
+      const current = next.findIndex((p) => p.partnerId === partnerId);
+      if (current < 0) next.push(entry);
+      else next[current] = entry;
+    }
+    for (const [partnerId, call] of this.consulting) {
+      if (call.commissionId !== id || this.running.has(partnerId)) continue;
+      const entry: PartnerPresence = {
+        partnerId,
+        commissionId: id,
+        taskId: call.taskId,
+        state: 'working',
       };
       const current = next.findIndex((p) => p.partnerId === partnerId);
       if (current < 0) next.push(entry);
@@ -86,8 +106,29 @@ export class IslandPresence {
     this.capture(snapshot);
     if (!this.session) return;
     const occupancy = this.getOccupancy(this.session.workspaceId);
-    if (!this.view || JSON.stringify(this.view.occupancy) !== JSON.stringify(occupancy))
+    if (
+      !this.view ||
+      this.hasQueuedWork() !== this.queuedWork ||
+      JSON.stringify(this.view.occupancy) !== JSON.stringify(occupancy)
+    )
       this.reconcile();
+  }
+
+  private hasQueuedWork(): boolean {
+    return [...this.work.values()].some((work) => work.partners.some((p) => p.state === 'queued'));
+  }
+
+  getLifeSettings() {
+    return this.life.getLifeSettings();
+  }
+  updateLifeSettings(input: LifeSettingsChange) {
+    return this.life.updateLifeSettings(input);
+  }
+  forgetLife(input: ForgetLifeInput) {
+    return this.life.forgetLife(input);
+  }
+  providerChanged() {
+    this.life.providerChanged();
   }
 
   delivered(s: ProjectSnapshot) {
@@ -112,8 +153,39 @@ export class IslandPresence {
       ),
     ];
     if (ids.length < 2) return;
+    // A model conversation is restricted to the first verified producer/reviewer pair.
+    // The local journal retains the shared acceptance memories for all collaborators.
+    let modelPair: string[] = [];
+    for (const producer of [...s.tasks].sort((a, b) => a.id.localeCompare(b.id))) {
+      const produced = new Set(
+        s.artifacts
+          .filter((a) => a.taskId === producer.id && versions.has(a.versionId))
+          .map((a) => a.versionId),
+      );
+      if (!produced.size || producer.agentId === 'user') continue;
+      for (const evidence of [...s.evidence].sort((a, b) => a.id.localeCompare(b.id))) {
+        if (
+          evidence.kind !== 'review' ||
+          evidence.status !== 'passed' ||
+          !evidence.artifactVersionIds.some((v) => produced.has(v))
+        )
+          continue;
+        const reviewer = s.tasks.find((t) => t.id === evidence.taskId && t.kind === 'review');
+        if (reviewer && reviewer.agentId !== 'user' && reviewer.agentId !== producer.agentId) {
+          modelPair = [producer.agentId, reviewer.agentId];
+          break;
+        }
+      }
+      if (modelPair.length) break;
+    }
+    // Acceptance happens before the normal work snapshot emit. Capture the new
+    // occupancy now, so a stale queue cannot incorrectly authorise an event.
+    if (this.initialized) {
+      this.capture(s);
+      if (this.session?.workspaceId === s.workspace.id) this.reconcile();
+    }
     const { workspaceId, id, updatedAt, revision } = s.commission;
-    this.life.recordDelivery(workspaceId, id, ids, Date.parse(updatedAt), revision);
+    this.life.recordDelivery(workspaceId, id, ids, Date.parse(updatedAt), revision, modelPair);
     if (this.session?.workspaceId === workspaceId) this.reconcile();
   }
 
@@ -129,6 +201,8 @@ export class IslandPresence {
     }
     if (this.session && this.session.workspaceId !== workspaceId)
       this.clear(this.session.generation);
+    else if (this.session && this.session.generation !== session.generation)
+      this.life.cancelDialogue();
     const rosterIds = [...new Set(session.rosterIds.filter((id) => id !== 'user'))];
     if (!this.session || this.session.rosterIds.join() !== rosterIds.join())
       this.life.updateRoster(rosterIds);
@@ -155,9 +229,11 @@ export class IslandPresence {
     const occupancy = this.getOccupancy(workspaceId);
     let next: LifeView;
     try {
-      next = this.life.reconcile(
-        lifeInput(workspaceId, weatherMode, occupancy, visible, Date.now()),
-      );
+      this.queuedWork = this.hasQueuedWork();
+      next = this.life.reconcile({
+        ...lifeInput(workspaceId, weatherMode, occupancy, visible, Date.now()),
+        hasQueuedWork: this.queuedWork,
+      });
       const at = this.life.nextAtMs;
       if (visible && Number.isFinite(at) && at > 0) {
         this.timer = setTimeout(
@@ -175,6 +251,8 @@ export class IslandPresence {
         occupancy,
         activities: [],
         memories: [],
+        memoryEpoch: 0,
+        appointments: [],
         degraded: true,
       };
     }
@@ -207,6 +285,7 @@ export class IslandPresence {
 
   close() {
     this.closed = true;
+    this.life.cancelDialogue();
     clearTimeout(this.timer);
     this.listeners.clear();
     if (this.session) this.clear(this.session.generation);

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type {
   Capability,
@@ -7,7 +8,7 @@ import type {
   ToolExecutor,
   ToolResult,
 } from '../../contracts/src/index';
-import { guardPath, assertPlainPath, ToolError } from './path-guard';
+import { guardPath, assertPlainPath, contained, ToolError } from './path-guard';
 import { runProcess, redact } from './process';
 import { MAX_WEB_QUERY, webRead, webSearch, type HostLookup } from './web';
 
@@ -154,14 +155,23 @@ function str(args: Record<string, unknown>, key: string, fallback?: string): str
 function active(context: ToolContext) {
   if (context.signal.aborted) throw new ToolError('ABORTED', 'Operation cancelled');
 }
-async function readText(file: string) {
+async function readTextBytes(file: string) {
   const stat = await fs.stat(file);
   if (!stat.isFile() || stat.size > MAX_TEXT)
     throw new ToolError('SIZE_LIMIT', 'Text read requires a regular file no larger than 1 MiB');
   const data = await fs.readFile(file);
   if (data.includes(0))
     throw new ToolError('BINARY_FILE', 'Binary data requires artifact preview or inspect_delivery');
-  return data.toString('utf8');
+  return data;
+}
+async function readText(file: string) {
+  return (await readTextBytes(file)).toString('utf8');
+}
+
+export const MAX_PEER_READ_BYTES = 64 * 1024;
+export function isPeerText(bytes: Buffer): boolean {
+  const text = bytes.toString('utf8');
+  return !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) && Buffer.from(text, 'utf8').equals(bytes);
 }
 function redactJsonValue(value: unknown): unknown {
   if (typeof value === 'string') return redact(value);
@@ -454,16 +464,34 @@ export function createExecutor(options: {
           }
           return { ok: true, output: bounded(JSON.stringify(items)) };
         }
-        if (name === 'workspace_read')
+        if (name === 'workspace_read') {
+          const bytes = await readTextBytes(file);
+          const text = bytes.toString('utf8');
+          const offset = numeric(args.offset, 0, MAX_TEXT);
+          const length = numeric(args.length, MAX_OUTPUT, MAX_OUTPUT);
+          const output = redact(text.slice(offset, offset + length));
+          const complete =
+            args.offset === undefined &&
+            args.length === undefined &&
+            text.length <= MAX_OUTPUT &&
+            bytes.length <= MAX_PEER_READ_BYTES &&
+            contained(context.workPath, file) &&
+            isPeerText(bytes);
           return {
             ok: true,
-            output: redact(
-              (await readText(file)).slice(
-                numeric(args.offset, 0, MAX_TEXT),
-                numeric(args.offset, 0, MAX_TEXT) + numeric(args.length, MAX_OUTPUT, MAX_OUTPUT),
-              ),
-            ),
+            output,
+            ...(complete && {
+              metadata: {
+                readProof: {
+                  relativePath: path.relative(context.workPath, file).replaceAll('\\', '/'),
+                  sha256: createHash('sha256').update(bytes).digest('hex'),
+                  bytes: bytes.length,
+                  complete,
+                },
+              },
+            }),
           };
+        }
         if (name === 'workspace_mkdir') {
           await guardPath(file, context, true);
           active(context);

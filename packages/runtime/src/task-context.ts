@@ -1,9 +1,26 @@
 import { open } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import type { Artifact, Evidence } from '../../contracts/src/index';
+import type { Artifact, Evidence, PeerConsultation } from '../../contracts/src/index';
+import type { Message } from './provider';
 import type { StoredCall } from '../../persistence/src/index';
 import { guardPath } from '../../executor/src/path-guard';
 import { hash } from '../../artifacts/src/index';
+
+/** A superseded reply remains in the audit trail, never in a later work prompt. */
+export function removeExpiredAdvice(messages: Message[], consultations?: PeerConsultation[]) {
+  const expired = new Set(consultations?.filter((c) => c.status === 'expired').map((c) => c.id));
+  if (!expired.size) return;
+  for (const message of messages) {
+    if (message.role !== 'tool' || message.name !== 'ask_peer') continue;
+    const { consultationId } = JSON.parse(message.content);
+    if (expired.has(consultationId))
+      message.content = JSON.stringify({
+        consultationId,
+        status: 'stale',
+        output: 'Inputs changed. Use fresh evidence before relying on advice.',
+      });
+  }
+}
 
 /** Historical receipts are hints. File facts are re-read under the task's current scope. */
 export async function buildTaskContinuation(
@@ -12,29 +29,32 @@ export async function buildTaskContinuation(
   artifacts: Artifact[],
 ) {
   const paths = new Set(artifacts.map((a) => a.relativePath));
-  const recentActions = calls.map((call) => {
-    for (const key of ['path', 'source']) {
-      const value = call.request.args?.[key];
-      if (typeof value === 'string') paths.add(value);
-    }
-    const output = call.result as
-      | { files?: unknown; ok?: boolean; code?: string; evidenceId?: string }
-      | undefined;
-    if (Array.isArray(output?.files)) {
-      for (const path of output.files) if (typeof path === 'string') paths.add(path);
-    }
-    return {
-      id: call.id,
-      name: call.request.name ?? 'legacy_action',
-      state: call.state,
-      revision: call.request.revision,
-      args: bounded(call.request.args),
-      result:
-        call.request.name === 'web_search' || call.request.name === 'web_read'
-          ? { ok: output?.ok, code: output?.code, evidenceId: output?.evidenceId }
-          : bounded(call.result),
-    };
-  });
+  // A resumed author must revalidate the references before reading advice again.
+  const recentActions = calls
+    .filter((call) => call.request.kind !== 'peer_model' && call.request.kind !== 'peer_tool')
+    .map((call) => {
+      for (const key of ['path', 'source']) {
+        const value = call.request.args?.[key];
+        if (typeof value === 'string') paths.add(value);
+      }
+      const output = call.result as
+        | { files?: unknown; ok?: boolean; code?: string; evidenceId?: string }
+        | undefined;
+      if (Array.isArray(output?.files)) {
+        for (const path of output.files) if (typeof path === 'string') paths.add(path);
+      }
+      return {
+        id: call.id,
+        name: call.request.name ?? 'legacy_action',
+        state: call.state,
+        revision: call.request.revision,
+        args: bounded(call.request.args),
+        result:
+          call.request.name === 'web_search' || call.request.name === 'web_read'
+            ? { ok: output?.ok, code: output?.code, evidenceId: output?.evidenceId }
+            : bounded(call.result),
+      };
+    });
   const files: Array<{ path: string; status: string; size?: number; sha256?: string }> = [];
   for (const path of [...paths].slice(0, 32)) {
     try {
