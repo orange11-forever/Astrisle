@@ -32,6 +32,14 @@ import type {
   Workspace,
 } from '../../contracts/src/index';
 import { RuntimeStore } from '../../persistence/src/index';
+import {
+  projectNoteSelectionSchema,
+  type ProjectNoteAPI,
+  type SaveProjectNoteInput,
+  type ChangeProjectNoteInput,
+  type DraftProjectNoteInput,
+} from '../../contracts/src/index';
+import { ProjectNotes } from './project-notes';
 import { agents, hasLeadOutput, invalidateLineage, ready } from '../../domain/src/index';
 import { blobPath, readArtifact } from '../../artifacts/src/index';
 import { compareArtifactVersions } from '../../artifacts/src/compare';
@@ -106,7 +114,7 @@ function pauseForMissingLead(s: ProjectSnapshot) {
   s.commission.summary = missingLeadSummary;
 }
 
-export interface RuntimeService {
+export interface RuntimeService extends ProjectNoteAPI {
   getLifeSettings(): Promise<LifeSettingsView>;
   updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
   forgetLife(input: ForgetLifeInput): Promise<CommandResult>;
@@ -191,6 +199,11 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
   }
   return {
     bootstrap: command(runtime.bootstrap),
+    listProjectNotes: command(runtime.listProjectNotes),
+    getProjectNoteSources: command(runtime.getProjectNoteSources),
+    saveProjectNote: command(runtime.saveProjectNote),
+    changeProjectNote: command(runtime.changeProjectNote),
+    draftProjectNote: command(runtime.draftProjectNote),
     getLifeSettings: command(runtime.getLifeSettings),
     updateLifeSettings: command(runtime.updateLifeSettings),
     forgetLife: command(runtime.forgetLife),
@@ -301,6 +314,12 @@ class Runtime implements RuntimeService {
         emit: (s) => this.emit(s),
       });
       this.ctx = {
+        projectNotes: new ProjectNotes(
+          this.store,
+          this.options,
+          this.dialogueShutdown.signal,
+          (key) => this.extraSecrets(key),
+        ),
         store: this.store,
         options: this.options,
         running: this.running,
@@ -415,6 +434,21 @@ class Runtime implements RuntimeService {
     if (type === 'delivery_ready' && s.commission.status === 'accepted') this.islands.delivered(s);
     this.emit(s);
     return s;
+  }
+  async listProjectNotes(workspaceId: string) {
+    return this.ctx.projectNotes.listProjectNotes(workspaceId);
+  }
+  async getProjectNoteSources(commissionId: string) {
+    return this.ctx.projectNotes.getProjectNoteSources(commissionId);
+  }
+  async saveProjectNote(input: SaveProjectNoteInput) {
+    return this.ctx.projectNotes.saveProjectNote(input);
+  }
+  async changeProjectNote(input: ChangeProjectNoteInput) {
+    return this.ctx.projectNotes.changeProjectNote(input);
+  }
+  async draftProjectNote(input: DraftProjectNoteInput) {
+    return this.ctx.projectNotes.draftProjectNote(input);
   }
   async getLifeSettings() {
     return this.islands.getLifeSettings();
@@ -675,12 +709,39 @@ class Runtime implements RuntimeService {
   }
   async submit(input: SubmitInput, roster: AgentIdentity[] = agents): Promise<CommandResult> {
     if (this.closing) return result(false, 'Runtime is closing', 'closing');
+    if (input.projectNotes !== undefined) {
+      const parsed = projectNoteSelectionSchema.safeParse(input.projectNotes);
+      if (!parsed.success)
+        return result(false, '请选择至多五条不同的有效项目笔记。', 'invalid_project_notes');
+      input = structuredClone({ ...input, projectNotes: parsed.data });
+      roster = structuredClone(roster);
+    }
     const payload = canonical(input);
-    const receipt = this.store.receipt(input.requestId);
-    if (receipt)
-      return receipt.payload === payload
-        ? receipt.result
-        : result(false, 'Request ID already has a different payload', 'request_conflict');
+    const replay = () => {
+      const receipt = this.store.receipt(input.requestId);
+      if (receipt)
+        return receipt.payload === payload
+          ? receipt.result
+          : result(false, 'Request ID already has a different payload', 'request_conflict');
+    };
+    const existing = replay();
+    if (existing) return existing;
+    if (input.projectNotes?.length) {
+      // Read only the selected versions. Recheck receipts and ownership after asynchronous file verification.
+      const selectionIsCurrent = await this.ctx.projectNotes.prepareSubmission(
+        input.workspaceId,
+        input.projectNotes,
+      );
+      const concurrent = replay();
+      if (concurrent) return concurrent;
+      if (this.closing) return result(false, 'Runtime is closing', 'closing');
+      if (!selectionIsCurrent())
+        return result(
+          false,
+          '所选笔记已更新、撤销或来源失效，请重新选择。',
+          'invalid_project_notes',
+        );
+    }
     const { leadAgentId } = input;
     if (
       leadAgentId !== undefined &&
@@ -740,6 +801,7 @@ class Runtime implements RuntimeService {
         budget: structuredClone(input.budget),
         revision: 1,
         planningMode: input.planningMode,
+        ...(input.projectNotes?.length && { projectNotes: input.projectNotes }),
         ...(leadAgentId !== undefined && { leadAgentId }),
         ...(input.gitDeliveryRequested ? { gitDeliveryRequested: true } : {}),
         stepsUsed: 0,
@@ -1821,7 +1883,13 @@ class Runtime implements RuntimeService {
       compactMessagesForContext(messages);
       let response;
       try {
-        response = await complete(settings, messages, definitions(), signal);
+        response = await complete(
+          settings,
+          messages,
+          definitions(),
+          signal,
+          this.ctx.projectNotes.workOptions(s, settings.apiKey),
+        );
         this.store.endCall(callId, {
           ok: true,
         });

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { submitSchema } from '@astrisle/contracts';
-import type { CommandResult, HostAPI, SubmitInput } from '@astrisle/contracts';
+import type { CommandResult, HostAPI, ProjectNoteRef, SubmitInput } from '@astrisle/contracts';
 
 export interface CommissionDraftFields {
   goal: string;
   leadAgentId?: string;
   criteria: string;
+  projectNotes: ProjectNoteRef[];
   allowProcess: boolean;
   allowNetwork: boolean;
   hosts: string;
@@ -34,6 +35,7 @@ function freshFields(leadAgentId?: string, goal = ''): CommissionDraftFields {
     goal,
     leadAgentId,
     criteria: '',
+    projectNotes: [],
     allowProcess: false,
     allowNetwork: false,
     hosts: '',

@@ -70,6 +70,20 @@ describe('desktop privilege boundaries', () => {
       },
     };
     expect(submitSchema.parse(input)).not.toHaveProperty('leadAgentId');
+    expect(submitSchema.parse(input)).not.toHaveProperty('projectNotes');
+    const note = { id: 'note-1', version: 2 };
+    const selected = { ...input, projectNotes: [note] };
+    expect(submitSchema.safeParse(selected).success).toBe(true);
+    for (const projectNotes of [
+      [note, note],
+      [note, { ...note, version: 3 }],
+      [{ ...note, version: 0 }],
+      [{ ...note, body: 'injected' }],
+      [{ ...note, id: '../island' }],
+      [{ ...note, workspaceId: 'foreign' }],
+      Array.from({ length: 6 }, (_, i) => ({ ...note, id: 'n' + i })),
+    ])
+      expect(submitSchema.safeParse({ ...input, projectNotes }).success).toBe(false);
     const named = { ...input, leadAgentId: 'partner-123' };
     expect(submitSchema.parse(named)).toEqual(named);
     for (const leadAgentId of ['', '../mori', 'x'.repeat(129), null, { id: 'luma' }])

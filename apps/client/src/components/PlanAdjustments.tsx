@@ -219,7 +219,12 @@ export function PlanAdjustmentHistory({
       </div>
       {adjustments.length === 0 && <p className="quiet">尚无计划调整。</p>}
       {adjustments.map((adjustment, index) => (
-        <details className="plan-adjustment-entry" key={adjustment.id} open={index === 0}>
+        <details
+          className="plan-adjustment-entry"
+          id={`plan-${adjustment.id}`}
+          key={adjustment.id}
+          open={index === 0}
+        >
           <summary>
             <span className="plan-adjustment-entry-title">
               <strong>{taskName(snapshot, adjustment.taskId)}</strong>

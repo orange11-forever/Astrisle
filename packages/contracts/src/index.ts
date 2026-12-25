@@ -4,6 +4,9 @@ export { submitSchema, budgetSchema, identifier } from './submission';
 export * from './island-life';
 export * from './peer-consultation';
 export * from './plan-adjustment';
+export * from './project-notes';
+export { projectNoteSelectionSchema } from './submission';
+import type { ProjectNoteRef, ProjectNoteAPI } from './project-notes';
 import type { PlanAdjustment } from './plan-adjustment';
 import type { PeerConsultation, ReadProof } from './peer-consultation';
 import type {
@@ -175,6 +178,8 @@ export interface UserRequest {
   createdAt: string;
 }
 export interface Commission {
+  /** Explicitly selected notes only. Never persist the contents in a work snapshot. */
+  projectNotes?: ProjectNoteRef[];
   /** Zero for an initial plan and commissions created before local plan changes. */
   planRevision?: number;
   /** Stable partner ID in the submitted roster. Omitted for automatic assignment. */
@@ -294,6 +299,7 @@ export interface NewWorkspaceInput {
   sourcePath?: string;
 }
 export interface SubmitInput {
+  projectNotes?: ProjectNoteRef[];
   leadAgentId?: string;
   gitDeliveryRequested?: boolean;
   requestId: string;
@@ -460,7 +466,7 @@ export interface ApplyOperation {
   conflicts: string[];
   canRollback: boolean;
 }
-export interface HostAPI {
+export interface HostAPI extends Partial<ProjectNoteAPI> {
   getLifeSettings(): Promise<LifeSettingsView>;
   updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
   forgetLife(input: ForgetLifeInput): Promise<CommandResult>;

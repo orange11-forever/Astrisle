@@ -1,0 +1,72 @@
+.project-notes {
+  overflow-wrap: anywhere;
+}
+
+section.project-notes {
+  margin-bottom: 16px;
+}
+
+.project-notebook {
+  margin-top: 8px;
+}
+
+.project-notebook fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.project-notebook h4 {
+  margin: 12px 0 6px;
+}
+
+.project-note-source,
+.project-note-choice,
+.project-note-entry {
+  border-top: 1px solid var(--divider);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.project-note-entry summary > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-note-entry summary > small {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.project-note-entry p,
+.project-note-choice p,
+.project-note-source p {
+  margin: 6px 0;
+}
+
+.project-note-source .preserve,
+.project-note-choice .preserve,
+.project-note-entry .preserve {
+  opacity: 1;
+  font-size: 13px;
+  white-space: break-spaces;
+}
+
+.project-note-choice .check-label {
+  margin: 0;
+}
+
+.project-note-choice .preserve,
+.project-note-choice .quiet {
+  margin-left: 24px;
+}
+
+.project-notebook .button-row {
+  margin: 10px 0 0;
+}
+
+.project-notebook .error-text {
+  margin-top: 10px;
+}

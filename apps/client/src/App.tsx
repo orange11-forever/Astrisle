@@ -19,6 +19,7 @@ import type {
   ForgetLifeInput,
   HostAPI,
   PartnerDialogueReference,
+  ProjectNoteSource,
   ProjectSnapshot,
   SubmitInput,
 } from '@astrisle/contracts';
@@ -107,6 +108,7 @@ export function App() {
     id: string;
   }>();
   const dialoguePreviewRequest = useRef(0);
+  const [noteSource, setNoteSource] = useState<ProjectNoteSource>();
   const [modal, setModal] = useState<'workspace' | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeIsError, setNoticeIsError] = useState(false);
@@ -576,6 +578,7 @@ export function App() {
     }
     dialoguePreviewRequest.current++;
     setDialogueSource(undefined);
+    setNoteSource(undefined);
     setPanel(next);
     setInspectorOpen(true);
     setNavOpen(false);
@@ -654,6 +657,60 @@ export function App() {
     setCommissionId(id);
     openPanel('goal');
   };
+  const openNoteSource = (source: ProjectNoteSource) => {
+    if (
+      !bootstrap?.commissions.some(
+        (c) => c.id === source.commissionId && c.workspaceId === workspaceId,
+      )
+    ) {
+      showNotice('这份来源在当前岛屿中暂不可用。', true);
+      return;
+    }
+    setCommissionId(source.commissionId);
+    openPanel(source.kind === 'review' ? 'evidence' : 'goal');
+    setNoteSource(source);
+  };
+  useEffect(() => {
+    if (
+      !noteSource ||
+      !snapshot ||
+      !inspectorOpen ||
+      noteSource.commissionId !== commissionId ||
+      snapshot.commission.id !== commissionId ||
+      snapshot.workspace.id !== workspaceId
+    )
+      return;
+    setNoteSource(undefined);
+    if (noteSource.kind === 'acceptance') {
+      const artifact = snapshot.artifacts.find((item) => item.versionId === noteSource.id);
+      if (artifact) {
+        void openArtifactPreview(artifact.id, noteSource.id);
+        return;
+      }
+    } else if (noteSource.kind === 'commission') {
+      document.querySelector('.goal-summary')?.scrollIntoView({ block: 'nearest' });
+      if (snapshot.commission.revision !== noteSource.revision)
+        showNotice(`原笔记引用修订 ${noteSource.revision}，当前显示最新修订。`);
+      return;
+    } else {
+      const prefix = noteSource.kind === 'review' ? 'evidence' : 'plan';
+      const record = document.getElementById(`${prefix}-${noteSource.id}`);
+      if (record instanceof HTMLDetailsElement) {
+        record.open = true;
+        record.querySelector('summary')?.focus();
+        return;
+      }
+    }
+    showNotice('找不到原笔记引用的记录。', true);
+  }, [
+    noteSource,
+    snapshot,
+    commissionId,
+    workspaceId,
+    inspectorOpen,
+    openArtifactPreview,
+    showNotice,
+  ]);
   const submitDraft = async (payload?: Omit<SubmitInput, 'requestId'>) => {
     if (!host || !workspace) return;
     const result = payload
@@ -673,6 +730,7 @@ export function App() {
       closeDraft();
       setPartner(undefined);
       setPanel('goal');
+      setNoteSource(undefined);
       selected.current = '';
       setSnapshot(undefined);
       setWorkspaceId(id);
@@ -1082,6 +1140,8 @@ export function App() {
                     busy={busy}
                     host={host}
                     characterName={characterName}
+                    provider={provider}
+                    onOpenNoteSource={openNoteSource}
                     onOpenTask={openTask}
                     onOpenVersion={openArtifactPreview}
                     onOpenRequests={openRequestsPanel}
@@ -1161,7 +1221,8 @@ export function App() {
           onOpenCommission={viewCommission}
           characters={characters}
           busy={busy}
-          configured={provider?.configured || false}
+          provider={provider}
+          host={host}
           onSettings={() => {
             closeDraft();
             openPanel('settings');

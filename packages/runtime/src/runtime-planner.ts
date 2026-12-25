@@ -69,7 +69,13 @@ export async function runCommissionPlanner(
       if (!ctx.reserveStep(id, runId)) return;
       let response;
       try {
-        response = await complete(settings, messages, [planTool], signal);
+        response = await complete(
+          settings,
+          messages,
+          [planTool],
+          signal,
+          ctx.projectNotes.workOptions(s, settings.apiKey),
+        );
         ctx.recordTokenUsage(id, response.usage);
       } catch (error) {
         ctx.store.endCall(runId, { ok: false, error: ctx.safeError(error, settings.apiKey) });

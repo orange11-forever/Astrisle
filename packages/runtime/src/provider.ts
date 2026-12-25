@@ -10,6 +10,8 @@ const MAX_RETRY_AFTER_MS = 5_000;
 const RETRY_BASE_DELAYS_MS = [200, 500, 1000] as const;
 
 export interface CompleteOptions {
+  /** Rebuild transient context for each network attempt without mutating conversation history. */
+  prepareMessages?: (messages: Message[], signal: AbortSignal) => Promise<Message[]>;
   /** Paid one-shot requests opt out of the ordinary work retry policy. */
   maxAttempts?: 1 | 3;
   timeoutMs?: number;
@@ -567,7 +569,6 @@ export async function complete(
   signal: AbortSignal,
   options: CompleteOptions = {},
 ): Promise<ModelResult> {
-  const request = buildRequest(settings, messages, tools);
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
   const maxResponseBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
   const extraSecrets = settings.apiKey.length >= 8 ? [settings.apiKey] : undefined;
@@ -576,6 +577,11 @@ export async function complete(
     signal.throwIfAborted();
     const attemptTimeout = AbortSignal.timeout(timeoutMs);
     const attemptSignal = AbortSignal.any([signal, attemptTimeout]);
+    const outgoing = options.prepareMessages
+      ? await options.prepareMessages(messages, attemptSignal)
+      : messages;
+    attemptSignal.throwIfAborted();
+    const request = buildRequest(settings, outgoing, tools);
     try {
       const response = await fetch(request.url, {
         method: 'POST',

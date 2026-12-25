@@ -20,6 +20,9 @@ import {
   identifier,
   budgetSchema,
   submitSchema,
+  saveProjectNoteSchema,
+  changeProjectNoteSchema,
+  draftProjectNoteSchema,
   isDailyNewsUrl,
   parseDailyNewsSettings,
   PARTNER_DIALOGUE_ERRORS,
@@ -312,6 +315,21 @@ async function start() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
+  register('listProjectNotes', (...args) =>
+    bridge.call('listProjectNotes', z.tuple([identifier]).parse(args)[0]),
+  );
+  register('getProjectNoteSources', (...args) =>
+    bridge.call('getProjectNoteSources', z.tuple([identifier]).parse(args)[0]),
+  );
+  register('saveProjectNote', (...args) =>
+    bridge.call('saveProjectNote', z.tuple([saveProjectNoteSchema]).parse(args)[0]),
+  );
+  register('changeProjectNote', (...args) =>
+    bridge.call('changeProjectNote', z.tuple([changeProjectNoteSchema]).parse(args)[0]),
+  );
+  register('draftProjectNote', (...args) =>
+    bridge.call('draftProjectNote', z.tuple([draftProjectNoteSchema]).parse(args)[0]),
+  );
   register('submit', async (input) =>
     bridge.call(
       'submit',

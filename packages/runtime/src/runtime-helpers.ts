@@ -16,6 +16,7 @@ import { hash } from '../../artifacts/src/index';
 import { assertPlainPath } from '../../executor/src/path-guard';
 import { redact } from '../../executor/src/process';
 import type { Message } from './provider';
+import type { ProjectNotes } from './project-notes';
 import { githubSkillCallKind, type GitHubSkillClient } from './github-skills';
 import { canSearchWeb } from './web-research';
 
@@ -69,6 +70,7 @@ export interface RunningEntry {
 }
 
 export interface RuntimeContext {
+  readonly projectNotes: ProjectNotes;
   readonly store: RuntimeStore;
   readonly options: RuntimeOptions;
   readonly running: ReadonlyMap<string, RunningEntry>;

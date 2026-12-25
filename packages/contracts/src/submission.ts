@@ -2,6 +2,17 @@ import { z } from 'zod';
 import { isSearchEndpoint, isSourceHostname } from './web-research';
 
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const projectNoteRefSchema = z.strictObject({
+  id: identifier,
+  version: z.number().int().positive(),
+});
+export const projectNoteSelectionSchema = z
+  .array(projectNoteRefSchema)
+  .max(5)
+  .refine(
+    (notes) => new Set(notes.map((note) => note.id)).size === notes.length,
+    'Each project note can be selected only once',
+  );
 const bool = z.boolean();
 export const budgetSchema = z
   .object({
@@ -38,6 +49,7 @@ export const submitSchema = z
   .object({
     requestId: identifier,
     workspaceId: identifier,
+    projectNotes: projectNoteSelectionSchema.optional(),
     leadAgentId: identifier.optional(),
     goal: z.string().trim().min(1).max(32000),
     criteria: z.array(z.string().min(1).max(2000)).min(1).max(100),

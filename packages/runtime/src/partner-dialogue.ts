@@ -301,7 +301,10 @@ function dialogueSources(
   return { sources, allowed };
 }
 
-async function credentials(load: RuntimeOptions['getCredentials'], signal: AbortSignal) {
+export async function readOnlyCredentials(
+  load: RuntimeOptions['getCredentials'],
+  signal: AbortSignal,
+) {
   let abort!: () => void;
   const stopped = new Promise<never>((_, reject) => {
     abort = () => reject(signal.reason);
@@ -365,7 +368,7 @@ export async function answerPartnerQuestion(
     if (signal.aborted) throw dialogueError('partner_dialogue_timeout');
     throw dialogueError('provider_error');
   }
-  const settings = await credentials(loadCredentials, signal).catch(providerFailure);
+  const settings = await readOnlyCredentials(loadCredentials, signal).catch(providerFailure);
   if (signal.aborted) providerFailure();
   if (!settings) throw dialogueError('provider_missing');
   const text = textFilter(snapshot, settings);
