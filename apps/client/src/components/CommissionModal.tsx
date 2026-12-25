@@ -1,8 +1,17 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Send } from 'lucide-react';
-import type { CharacterProfile, Commission, SubmitInput, Workspace } from '@astrisle/contracts';
+import type {
+  CharacterProfile,
+  Commission,
+  HostAPI,
+  ProviderSettings,
+  SubmitInput,
+  Workspace,
+} from '@astrisle/contracts';
 import { isSearchEndpoint, isSourceHostname } from '@astrisle/contracts';
 import type { CommissionDraft, CommissionDraftFields } from '../hooks/useCommissionDraft';
+import { sameNote, useProjectNotes } from '../hooks/useProjectNotes';
+import { ProjectNotePicker } from './ProjectNotePicker';
 import { partnerLabel } from '../partner-label';
 import { Modal } from './StudioPrimitives';
 import '../styles/commission-draft.css';
@@ -12,7 +21,8 @@ export function CommissionModal({
   characters,
   busy,
   activeCommission,
-  configured,
+  host,
+  provider,
   draft,
   onChange,
   onClose,
@@ -25,7 +35,8 @@ export function CommissionModal({
   characters: CharacterProfile[];
   busy: boolean;
   activeCommission?: Commission;
-  configured: boolean;
+  host?: HostAPI;
+  provider?: ProviderSettings;
   draft: CommissionDraft;
   onChange: (patch: Partial<CommissionDraftFields>) => void;
   onClose: () => void;
@@ -35,6 +46,20 @@ export function CommissionModal({
   onOpenCommission?: (id: string) => void;
 }) {
   const { fields, status } = draft;
+  const configured = !!provider?.configured;
+  const [showNotes, setShowNotes] = useState(fields.projectNotes.length > 0);
+  const notebook = useProjectNotes(host, workspace.id, showNotes || fields.projectNotes.length > 0);
+  const available = notebook.notes?.filter((note) => note.status === 'active');
+  const expired = fields.projectNotes.filter(
+    (ref) => !available?.some((note) => sameNote(note, ref)),
+  );
+  const reloadNotes = notebook.reload;
+  useEffect(() => {
+    if (status === 'rejected' && fields.projectNotes.length) {
+      setShowNotes(true);
+      reloadNotes();
+    }
+  }, [status, fields.projectNotes.length, reloadNotes]);
   const unknown = status === 'unknown';
   const sending = status === 'sending';
   const locked = sending || unknown;
@@ -48,7 +73,7 @@ export function CommissionModal({
   const permissions = useRef<HTMLDetailsElement>(null);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (locked || busy || activeCommission || !configured || invalidLead) return;
+    if (locked || busy || activeCommission || !configured || invalidLead || expired.length) return;
     const goal = fields.goal.trim();
     const criteria = fields.criteria
       .split('\n')
@@ -94,6 +119,7 @@ export function CommissionModal({
     }
     onSubmit({
       workspaceId: workspace.id,
+      ...(fields.projectNotes.length ? { projectNotes: fields.projectNotes } : {}),
       goal,
       ...(fields.leadAgentId ? { leadAgentId: fields.leadAgentId } : {}),
       criteria,
@@ -181,6 +207,25 @@ export function CommissionModal({
               {formError}
             </p>
           )}
+          <details
+            className="scope-details project-notes"
+            open={showNotes}
+            onToggle={(event) => setShowNotes(event.currentTarget.open)}
+          >
+            <summary>项目笔记（已选 {fields.projectNotes.length} 条）</summary>
+            {showNotes && (
+              <ProjectNotePicker
+                notes={available}
+                error={notebook.error}
+                reload={notebook.reload}
+                selected={fields.projectNotes}
+                expired={expired}
+                provider={provider}
+                onChange={(projectNotes) => onChange({ projectNotes })}
+                locked={locked}
+              />
+            )}
+          </details>
           <details className="scope-details" ref={permissions}>
             <summary>权限与工作预算</summary>
             <p className="quiet">文件工具的读写范围限制在项目工作副本。</p>
@@ -354,7 +399,14 @@ export function CommissionModal({
           ) : (
             <button
               className="primary"
-              disabled={sending || busy || !!activeCommission || !configured || invalidLead}
+              disabled={
+                sending ||
+                busy ||
+                !!activeCommission ||
+                !configured ||
+                invalidLead ||
+                !!expired.length
+              }
               type="submit"
             >
               <Send size={16} />

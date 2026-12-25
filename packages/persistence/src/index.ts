@@ -11,6 +11,7 @@ import type {
 import { DailyNewsStore } from './daily-news';
 import { LifeStore } from './island-life';
 import { LifeUsageStore } from './life-usage';
+import { ProjectNoteStore } from './project-notes';
 export interface StoredCall {
   id: string;
   runtimeEpoch: number;
@@ -106,6 +107,7 @@ export class RuntimeStore {
   readonly dailyNews: DailyNewsStore;
   readonly islandLife: LifeStore | undefined;
   readonly lifeUsage: LifeUsageStore | undefined;
+  readonly projectNotes: ProjectNoteStore | undefined;
   constructor(dataRoot: string) {
     mkdirSync(dataRoot, {
       recursive: true,
@@ -131,6 +133,13 @@ export class RuntimeStore {
       );
     } catch {
       this.lifeUsage = undefined;
+    }
+    try {
+      this.projectNotes = this.transaction(
+        () => new ProjectNoteStore(this.db, (action) => this.transaction(action)),
+      );
+    } catch {
+      this.projectNotes = undefined;
     }
   }
 

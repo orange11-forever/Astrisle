@@ -233,7 +233,7 @@ describe('persistence scalability and summary index', () => {
       .prepare('SELECT version FROM migrations ORDER BY version')
       .all()
       .map((row) => row.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 
     const rows = inspectDb.prepare('SELECT id, summary_data FROM projects ORDER BY rowid').all();
     expect(rows).toHaveLength(3);
@@ -550,7 +550,7 @@ describe('persistence scalability and summary index', () => {
         .prepare('SELECT version FROM migrations ORDER BY version')
         .all()
         .map((row) => row.version),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(inspectDb.prepare('SELECT count(*) AS n FROM island_life').get()?.n).toBe(0);
     expect(inspectDb.prepare('SELECT count(*) AS n FROM island_memories').get()?.n).toBe(0);
   });

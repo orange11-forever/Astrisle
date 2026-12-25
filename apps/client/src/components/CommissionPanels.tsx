@@ -17,7 +17,9 @@ import type {
   Artifact,
   CommandResult,
   HostAPI,
+  ProjectNoteSource,
   ProjectSnapshot,
+  ProviderSettings,
 } from '@astrisle/contracts';
 import { ArtifactReview } from '../ArtifactReview';
 import { BudgetPanel } from '../BudgetPanel';
@@ -26,6 +28,7 @@ import { CommissionActivity } from '../CommissionActivity';
 import { GitDeliveryPanel } from '../GitDeliveryPanel';
 import { WritebackHistory } from '../WritebackHistory';
 import { Empty, Status } from './StudioPrimitives';
+import { ProjectNotes } from './ProjectNotes';
 import { evidenceKindLabel, parseEvidenceDetail, taskKindLabel } from './evidence-format';
 import {
   PlanAdjustmentHistory,
@@ -43,6 +46,8 @@ export const GoalPanel = memo(function GoalPanel({
   commissionId,
   busy,
   host,
+  provider,
+  onOpenNoteSource,
   characterName,
   onOpenTask,
   onOpenVersion,
@@ -53,6 +58,8 @@ export const GoalPanel = memo(function GoalPanel({
   commissionId: string;
   busy: boolean;
   host: Window['astrisle'];
+  provider?: ProviderSettings;
+  onOpenNoteSource: (source: ProjectNoteSource) => void;
   characterName: (id: string) => string;
   onOpenTask: (taskId: string) => void;
   onOpenVersion: (artifactId: string, versionId: string) => void;
@@ -94,6 +101,13 @@ export const GoalPanel = memo(function GoalPanel({
           </div>
         )}
       </div>
+      <ProjectNotes
+        key={`${commissionId}:${snapshot.commission.revision}`}
+        commission={snapshot.commission}
+        host={host}
+        provider={provider}
+        onOpenSource={onOpenNoteSource}
+      />
       <PlanAdjustmentHistory
         snapshot={snapshot}
         characterName={characterName}
