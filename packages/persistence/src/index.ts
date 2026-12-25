@@ -653,6 +653,36 @@ export class RuntimeStore {
     const row = this.db.prepare('SELECT * FROM calls WHERE id=?').get(id);
     return row && this.callRow(row);
   }
+  /** Only project the activity fields, never deserialize saved prompts, arguments, or bodies here. */
+  recentSkillCalls(workspaceId: string) {
+    return this.db
+      .prepare(
+        `
+      SELECT c.id,c.project_id,c.task_id,c.state,
+        json_extract(c.request_data,'$.kind') AS kind,
+        json_extract(c.request_data,'$.name') AS name,
+        CASE WHEN json_extract(c.request_data,'$.kind')='model'
+          THEN json_extract(c.data,'$.skillTrace')
+          ELSE json_extract(c.request_data,'$.skillTrace') END AS trace,
+        json_extract(c.data,'$.ok') AS ok,
+        json_extract(c.data,'$.code') AS code,
+        json_extract(c.data,'$.status') AS status,
+        CASE WHEN json_extract(c.request_data,'$.kind')='github_skill'
+          AND json_extract(c.request_data,'$.name')='github_skill_acquire'
+          AND c.state='finished' AND json_extract(c.data,'$.ok')=1
+          THEN json_object('name',json_extract(c.data,'$.skill.name'),
+            'path',json_extract(c.data,'$.skill.path'),'repository',json_extract(c.data,'$.skill.repository'),
+            'commit',json_extract(c.data,'$.skill.commit'),'blob',json_extract(c.data,'$.skill.blob'),
+            'size',json_extract(c.data,'$.skill.size')) END AS github
+      FROM calls c
+      WHERE c.project_id IN (SELECT id FROM projects WHERE workspace_id=?)
+        AND c.task_id IS NOT NULL AND json_valid(c.request_data) AND json_valid(c.data)
+        AND trace IS NOT NULL
+      ORDER BY c.rowid DESC LIMIT 160
+    `,
+      )
+      .all(workspaceId);
+  }
   taskIdsWithCalls(projectId: string): Set<string> {
     const rows = this.db
       .prepare('SELECT DISTINCT task_id FROM calls WHERE project_id=? AND task_id IS NOT NULL')

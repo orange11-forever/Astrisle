@@ -604,15 +604,43 @@ async function commission(mode: 'selected' | 'public' | 'public-known' | 'disabl
   }
   const snapshot = await waitForDelivery(runtime, commissionId!);
   const preview = await runtime.artifact(snapshot.artifacts[0].id);
-  return { snapshot, preview, requests, modelInputs, toolResults, runTool, originalSkill };
+  const center = await runtime.getSkillCenter({
+    workspaceId: snapshot.workspace.id,
+    commissionId: snapshot.commission.id,
+  });
+  return {
+    snapshot,
+    preview,
+    requests,
+    modelInputs,
+    toolResults,
+    runTool,
+    originalSkill,
+    center,
+    blob,
+  };
 }
 
 it(
   'uses distinct captured skills and resumes the exact activated GitHub document with independent review',
   { timeout: 30_000 },
   async () => {
-    const { requests, preview, modelInputs, toolResults, runTool, originalSkill } =
+    const { requests, preview, modelInputs, toolResults, runTool, originalSkill, center, blob } =
       await commission('selected');
+    const view = center.tasks.find((t) => t.agentId === 'mori')!;
+    expect(view.github).toMatchObject([{ repository: repo, commit, path, blob }]);
+    expect(view.tools.find((t) => t.name === 'process_run')).toMatchObject({ access: 'blocked' });
+    expect(center.recent).toContainEqual(
+      expect.objectContaining({
+        kind: 'github',
+        status: 'success',
+        agentId: 'mori',
+        github: expect.objectContaining({ repository: repo, commit, path, blob }),
+      }),
+    );
+    expect(JSON.stringify(center)).not.toContain(remoteTail);
+    expect(JSON.stringify(center)).not.toContain(authorManual);
+    expect(JSON.stringify(center)).not.toContain(reviewManual);
     expect(preview.content).toContain('Used the acquired skill.');
     expect(requests).toHaveBeenCalledTimes(6);
     const prompts = modelInputs.map(({ messages, tools }) => ({

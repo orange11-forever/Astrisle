@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Bootstrap, CharacterProfile, ProviderInput, Workspace } from '@astrisle/contracts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type {
+  Bootstrap,
+  CharacterProfile,
+  Commission,
+  ProviderInput,
+  Workspace,
+} from '@astrisle/contracts';
 import { isValidCharacterName } from '@astrisle/contracts';
 import type { IslandLightMode } from '../island-daylight';
 import type { IslandWeatherMode } from '../island-weather';
 import type { IslandThemeId } from '../islands';
 import { PartnerCreator } from '../PartnerCreator';
-import { PartnerSkills } from '../PartnerSkills';
 import { SceneQualitySelect, type SceneQuality } from '../render-quality';
 import { LifeSettingsPanel } from './LifeSettingsPanel';
+import { ProfileSkillEditor, SkillCenter } from './SkillCenter';
 import { IslandThemeSelect, LightOptions, SelectPill, WeatherOptions } from './StudioPrimitives';
 
 const protocolPresets: Record<
@@ -45,6 +51,8 @@ export function SettingsPanel({
   onLifeBubbles,
   visible,
   workspace,
+  commission,
+  sequence,
   islandTheme,
   onIslandTheme,
   run,
@@ -68,6 +76,8 @@ export function SettingsPanel({
   onLifeBubbles: (enabled: boolean) => void;
   visible: boolean;
   workspace?: Workspace;
+  commission?: Commission;
+  sequence?: number;
   islandTheme?: IslandThemeId;
   onIslandTheme: (themeId?: IslandThemeId) => void;
   run: (fn: () => Promise<unknown>, message?: string) => Promise<unknown>;
@@ -75,6 +85,15 @@ export function SettingsPanel({
   characters: CharacterProfile[];
   onPartnerCreated: (profile: CharacterProfile) => void;
 }) {
+  const [showSkills, setShowSkills] = useState<boolean>();
+  const skillLink = useRef<HTMLAnchorElement>(null);
+  const skillHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!visible || showSkills === undefined) return;
+    const target = showSkills ? skillHeading.current : skillLink.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  }, [showSkills, visible]);
   const [addedPartner, setAddedPartner] = useState<CharacterProfile['id']>();
   const [kind, setKind] = useState<ProviderInput['kind']>(provider?.kind || 'openai-compatible');
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl || protocolPresets[kind].baseUrl);
@@ -87,7 +106,7 @@ export function SettingsPanel({
       setModel(provider.model);
     }
   }, [provider?.kind, provider?.baseUrl, provider?.model]);
-  return (
+  const settings = (
     <>
       <nav className="settings-index" aria-label="设置分区">
         {(
@@ -111,6 +130,16 @@ export function SettingsPanel({
             {name}
           </a>
         ))}
+        <a
+          href="#skill-center"
+          ref={skillLink}
+          onClick={(event) => {
+            event.preventDefault();
+            setShowSkills(true);
+          }}
+        >
+          技能中心
+        </a>
       </nav>
       <h4 id="scene-preferences" tabIndex={-1} className="settings-heading">
         岛屿与场景
@@ -287,6 +316,31 @@ export function SettingsPanel({
       </div>
     </>
   );
+  return (
+    <>
+      <div hidden={!!showSkills}>{settings}</div>
+      <section hidden={!showSkills} aria-labelledby="skill-center" className="skill-center">
+        <header>
+          <h3 id="skill-center" ref={skillHeading} tabIndex={-1}>
+            技能中心
+          </h3>
+          <button type="button" className="text-button" onClick={() => setShowSkills(false)}>
+            返回设置
+          </button>
+        </header>
+        <SkillCenter
+          characters={characters}
+          host={host}
+          busy={busy}
+          run={run}
+          workspace={workspace}
+          commission={commission}
+          sequence={sequence}
+          visible={!!showSkills && visible}
+        />
+      </section>
+    </>
+  );
 }
 
 export function CharacterSettings({
@@ -450,13 +504,7 @@ export function CharacterSettings({
         <p className="field-hint">使用默认角色模型（蓝发女仆3d模型.glb）。</p>
       )}
       {profile.id !== 'user' && host?.updateCharacter && (
-        <PartnerSkills
-          saved={profile.skills}
-          busy={busy}
-          onSave={(skills) =>
-            run(() => host.updateCharacter!(profile.id, { skills }), '伙伴技能已保存')
-          }
-        />
+        <ProfileSkillEditor profile={profile} host={host} busy={busy} run={run} />
       )}
     </section>
   );

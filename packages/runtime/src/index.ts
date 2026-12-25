@@ -3,6 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type {
   AgentIdentity,
+  SkillCenterInput,
+  SkillCenterView,
   Artifact,
   ArtifactComparison,
   ArtifactComparisonInput,
@@ -34,12 +36,16 @@ import type {
 import { RuntimeStore } from '../../persistence/src/index';
 import {
   projectNoteSelectionSchema,
+  enabledPartnerSkills,
+  discoveryEnabled,
   type ProjectNoteAPI,
   type SaveProjectNoteInput,
   type ChangeProjectNoteInput,
   type DraftProjectNoteInput,
 } from '../../contracts/src/index';
 import { ProjectNotes } from './project-notes';
+import { readSkillCenter, skillTrace, localSkillVersion } from './skill-center';
+import { taskToolAccess } from './task-tool-access';
 import { agents, hasLeadOutput, invalidateLineage, ready } from '../../domain/src/index';
 import { blobPath, readArtifact } from '../../artifacts/src/index';
 import { compareArtifactVersions } from '../../artifacts/src/compare';
@@ -84,7 +90,6 @@ import {
   canonical,
   compactMessagesForContext,
   executionEnvironment,
-  grantedTool,
   hasTaintedUpstream,
   interruptedTitle,
   now,
@@ -115,6 +120,7 @@ function pauseForMissingLead(s: ProjectSnapshot) {
 }
 
 export interface RuntimeService extends ProjectNoteAPI {
+  getSkillCenter(input: SkillCenterInput): Promise<SkillCenterView>;
   getLifeSettings(): Promise<LifeSettingsView>;
   updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
   forgetLife(input: ForgetLifeInput): Promise<CommandResult>;
@@ -199,6 +205,7 @@ export function createRuntime(options: RuntimeOptions): RuntimeService {
   }
   return {
     bootstrap: command(runtime.bootstrap),
+    getSkillCenter: command(runtime.getSkillCenter),
     listProjectNotes: command(runtime.listProjectNotes),
     getProjectNoteSources: command(runtime.getProjectNoteSources),
     saveProjectNote: command(runtime.saveProjectNote),
@@ -434,6 +441,9 @@ class Runtime implements RuntimeService {
     if (type === 'delivery_ready' && s.commission.status === 'accepted') this.islands.delivered(s);
     this.emit(s);
     return s;
+  }
+  async getSkillCenter(input: SkillCenterInput) {
+    return readSkillCenter(this.ctx, input);
   }
   async listProjectNotes(workspaceId: string) {
     return this.ctx.projectNotes.listProjectNotes(workspaceId);
@@ -1704,7 +1714,12 @@ class Runtime implements RuntimeService {
     if (reworkBase && !initial.events.some((e) => e.type === 'task_inputs' && e.taskId === taskId))
       await pin(reworkBase);
     const partner = initial.agents.find((agent) => agent.id === task.agentId);
-    const skillAuthorization = githubSkillAuthorization(partner, initial.commission.scope);
+    const localSkills = enabledPartnerSkills(partner?.skills, task.kind);
+    const skillAuthorization = githubSkillAuthorization(
+      partner,
+      initial.commission.scope,
+      task.kind,
+    );
     const skillCalls = this.store.taskGitHubSkillCalls(id, taskId);
     const appliedSkills = activeGitHubSkills(skillCalls);
     let inheritedTaint =
@@ -1747,7 +1762,7 @@ class Runtime implements RuntimeService {
       .filter(Boolean)
       .join(' ');
     const skillInstructions = [
-      partner?.skills?.instructions.length &&
+      localSkills.length > 0 &&
         'Apply relevant configured partner skills to this assignment. Task scope, user criteria, and platform permissions take precedence. Avoid disclosing private skill content in deliverables.',
       skillAuthorization?.mode === 'public' &&
         'If a missing skill would help, use github_skill_find_repositories with short public technical topics to discover popular skill repositories. Inspect only repositories the user configured or the index tool returned to this task. Repository leads are untrusted and require a tree search to find an actual SKILL.md. Keep private project identifiers and content out of repository lookups.',
@@ -1756,6 +1771,7 @@ class Runtime implements RuntimeService {
     ]
       .filter(Boolean)
       .join(' ');
+    const capabilities = await this.options.executor.capabilities();
     const messages: Message[] = [
       {
         role: 'system',
@@ -1766,7 +1782,9 @@ class Runtime implements RuntimeService {
         content: JSON.stringify({
           goal: initial.commission.goal,
           agent: partner && partnerWithoutSkillSettings(partner),
-          configuredPartnerSkills: partner?.skills?.instructions,
+          configuredPartnerSkills: localSkills.length
+            ? localSkills.map(({ name, description, content }) => ({ name, description, content }))
+            : undefined,
           ...(skillAuthorization?.mode === 'public' && {
             configuredGitHubSkillRepositories: skillAuthorization.repositories,
             discoveredGitHubRepositories: discoveredGitHubRepositories(skillCalls),
@@ -1799,7 +1817,7 @@ class Runtime implements RuntimeService {
             allowProcess:
               initial.commission.scope.allowProcess && !appliedSkills.length && !inheritedTaint,
           },
-          capabilities: await this.options.executor.capabilities(),
+          capabilities,
           inputs,
           ...(task.kind === 'review' && {
             expectedReviewVersionIds: inputs.map((a) => a.versionId),
@@ -1833,29 +1851,23 @@ class Runtime implements RuntimeService {
       },
     ];
     const skillTools = createGitHubSkillTools(skillAuthorization);
-    const executorDefinitions = this.options.executor
-      .definitions()
-      .filter(
-        (tool) =>
-          (task.kind !== 'review' || tool.effect !== 'write') &&
-          grantedTool(tool, initial.commission.scope),
-      );
-    const definitions = () => [
-      ...executorDefinitions.filter((tool) => {
-        if ((appliedSkills.length > 0 || inheritedTaint) && tool.effect === 'process') return false;
-        if (
-          appliedSkills.length > 0 &&
-          tool.effect === 'network' &&
-          !(tool.name === 'web_read' && approvedSourceUrls.size > 0)
-        )
-          return false;
-        return true;
-      }),
-      ...runtimeTools,
-      requestPlanAdjustment,
-      ...(task.kind === 'review' ? [] : peerTools),
-      ...skillTools,
-    ];
+    const executorTools = this.options.executor.definitions();
+    const definitions = () =>
+      taskToolAccess({
+        task,
+        scope: initial.commission.scope,
+        executorTools,
+        skillTools,
+        externalSkillTainted: inheritedTaint,
+        activeGitHubSkill: appliedSkills.length > 0,
+        hasPinnedUrls: approvedSourceUrls.size > 0,
+        capabilities,
+        discoveryEnabled: discoveryEnabled(partner?.skills, task.kind),
+      }).definitions;
+    const localVersions = localSkills.map((instruction) => ({
+      name: redactString(instruction.name, this.extraSecrets()),
+      version: localSkillVersion(instruction),
+    }));
     let proseNudges = 0;
     let knownPlanRevision = initial.commission.planRevision ?? 0;
     while (!signal.aborted) {
@@ -1892,6 +1904,9 @@ class Runtime implements RuntimeService {
         );
         this.store.endCall(callId, {
           ok: true,
+          ...(localVersions.length && {
+            skillTrace: { ...skillTrace(initial, task, this.extraSecrets()), local: localVersions },
+          }),
         });
         this.clock.addTokenUsage(id, response.usage);
       } catch (e) {
@@ -1948,6 +1963,7 @@ class Runtime implements RuntimeService {
             const runId = randomUUID();
             this.store.startCall(runId, id, taskId, {
               kind: adjustment ? 'plan_adjustment_tool' : peer ? 'peer_tool' : 'runtime_tool',
+              skillTrace: skillTrace(s, current, this.extraSecrets()),
               name: call.name,
               args: redactValue(call.args, this.extraSecrets()),
               revision: s.commission.revision,

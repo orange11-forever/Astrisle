@@ -29,6 +29,9 @@ export interface GitPullRequestStatus {
 }
 import type { PartnerSkillSettings } from './partner-skills';
 export * from './partner-skills';
+export * from './skill-center';
+export * from './skill-tools';
+import type { SkillCenterInput, SkillCenterView } from './skill-center';
 
 export type CommissionStatus =
   | 'draft'
@@ -467,6 +470,7 @@ export interface ApplyOperation {
   canRollback: boolean;
 }
 export interface HostAPI extends Partial<ProjectNoteAPI> {
+  getSkillCenter?(input: SkillCenterInput): Promise<SkillCenterView>;
   getLifeSettings(): Promise<LifeSettingsView>;
   updateLifeSettings(input: LifeSettingsChange): Promise<LifeSettingsView>;
   forgetLife(input: ForgetLifeInput): Promise<CommandResult>;

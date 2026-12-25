@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { GITHUB_SKILL_MIN_STARS, isPartnerSkillRepository } from '../../contracts/src/index';
-import type { AgentIdentity, Scope } from '../../contracts/src/index';
+import {
+  GITHUB_SKILL_MIN_STARS,
+  isPartnerSkillRepository,
+  discoveryEnabled,
+  enabledPartnerSkills,
+} from '../../contracts/src/index';
+import type { AgentIdentity, Scope, Task } from '../../contracts/src/index';
 import type { StoredCall } from '../../persistence/src/index';
 
 export const githubSkillHost = 'api.github.com';
@@ -145,9 +150,11 @@ export type GitHubSkillAuthorization = { mode: 'public' | 'selected'; repositori
 export function githubSkillAuthorization(
   agent: AgentIdentity | undefined,
   scope: Scope,
+  kind?: Task['kind'],
 ): GitHubSkillAuthorization | undefined {
   if (
-    !agent?.skills?.autoDiscover ||
+    !agent?.skills ||
+    !discoveryEnabled(agent.skills, kind) ||
     !scope.allowNetwork ||
     !scope.allowedHosts.some((host) => host.toLowerCase() === githubSkillHost)
   )
@@ -200,7 +207,11 @@ export function plannerPartner({ skills, ...agent }: AgentIdentity) {
   return {
     ...agent,
     ...(skills && {
-      skills: skills.instructions.map(({ name, description }) => ({ name, description })),
+      skills: enabledPartnerSkills(skills).map(({ name, description, taskKinds }) => ({
+        name,
+        description,
+        ...(taskKinds && { taskKinds }),
+      })),
     }),
   };
 }

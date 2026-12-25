@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { submitSchema } from '../../packages/contracts/src/index';
+import { submitSchema, skillCenterInputSchema } from '../../packages/contracts/src/index';
 import {
   validateProvider,
   isTrustedSender,
@@ -10,6 +10,23 @@ import {
 } from '../../apps/desktop/src/security';
 
 describe('desktop privilege boundaries', () => {
+  it('accepts a skill inspection scope only, never tool commands or permission overrides', () => {
+    const input = { workspaceId: 'island', commissionId: 'commission' };
+    expect(skillCenterInputSchema.parse(input)).toEqual(input);
+    expect(skillCenterInputSchema.parse({ workspaceId: 'island' })).toEqual({
+      workspaceId: 'island',
+    });
+    for (const extra of [
+      { tool: 'process_run' },
+      { input: {} },
+      { approved: true },
+      { scope: { allowProcess: true } },
+      { commissionId: '../outside' },
+      { workspaceId: '' },
+    ]) {
+      expect(skillCenterInputSchema.safeParse({ ...input, ...extra }).success).toBe(false);
+    }
+  });
   it('accepts only explicit, revision-bound life settings and deletion scopes', () => {
     const settings = { requestId: 'request', enabled: true, dailyLimit: 3, expectedRevision: 0 };
     expect(lifeSettingsSchema.parse(settings)).toEqual(settings);
