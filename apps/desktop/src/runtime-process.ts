@@ -14,6 +14,7 @@ if (!port) throw new Error('Astrisle Runtime must be launched by its desktop sup
 let service: RuntimeService | undefined;
 let credentials: (ProviderInput & { apiKey: string }) | null = null;
 const permitted = new Set([
+  'getSkillCenter',
   'listProjectNotes',
   'getProjectNoteSources',
   'saveProjectNote',

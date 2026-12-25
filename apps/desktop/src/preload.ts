@@ -6,6 +6,7 @@ const invoke = <T>(method: string, ...args: unknown[]): Promise<T> =>
 let generation: string | undefined;
 let islandListeners = 0;
 const api: HostAPI = {
+  getSkillCenter: (...args) => invoke('getSkillCenter', ...args),
   listProjectNotes: (...args) => invoke('listProjectNotes', ...args),
   getProjectNoteSources: (...args) => invoke('getProjectNoteSources', ...args),
   saveProjectNote: (...args) => invoke('saveProjectNote', ...args),

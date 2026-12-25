@@ -2,5 +2,6 @@
 @import './styles/base.css';
 @import './styles/shell.css';
 @import './styles/panels.css';
+@import './styles/skill-center.css';
 @import './styles/workbench-2d.css';
 @import './styles/responsive.css';

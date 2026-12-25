@@ -1,0 +1,35 @@
+form.partner-skills {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.partner-skill-header,
+.partner-skill-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.partner-skill-header {
+  justify-content: space-between;
+}
+
+.partner-skill-header .field-hint,
+.partner-skills .check-label {
+  margin: 0;
+}
+
+.partner-skill-scope {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.partner-skill-scope legend {
+  padding: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}

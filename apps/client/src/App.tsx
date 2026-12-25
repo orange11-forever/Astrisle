@@ -1081,6 +1081,12 @@ export function App() {
                 onLifeBubbles={prefs.changeLifeBubbles}
                 visible={inspectorOpen}
                 workspace={workspace}
+                commission={
+                  bootstrap?.commissions.find(
+                    (item) => item.id === commissionId && item.workspaceId === workspace?.id,
+                  ) ?? activeCommission
+                }
+                sequence={snapshot?.lastSequence}
                 islandTheme={prefs.islandTheme}
                 onIslandTheme={prefs.changeIslandTheme}
                 run={run}

@@ -50,6 +50,10 @@ export async function runCommissionPlanner(
           agents: s.agents.map((agent) => ({
             ...plannerPartner(agent),
             githubSkillDiscovery: githubSkillAuthorization(agent, s.commission.scope)?.mode,
+            ...(githubSkillAuthorization(agent, s.commission.scope) &&
+              agent.skills?.discoveryTaskKinds && {
+                githubSkillTaskKinds: agent.skills.discoveryTaskKinds,
+              }),
           })),
           criteria: s.commission.criteria,
           tools: ctx.options.executor

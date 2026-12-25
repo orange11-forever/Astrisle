@@ -1,0 +1,149 @@
+﻿.settings-index {
+  gap: 2px;
+  flex-wrap: wrap;
+  border-radius: var(--radius-card);
+}
+
+.settings-index a {
+  flex: 1 0 auto;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+.skill-center {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.skill-center > header,
+.skill-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-center > header h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 18px;
+}
+
+.skill-center nav {
+  display: flex;
+  gap: 8px;
+  margin-block: 12px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.skill-center nav button {
+  flex: 1;
+  padding: 10px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+
+.skill-center nav button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.skill-center .select-pill {
+  margin-block: 4px;
+}
+
+.skill-center .text-button {
+  flex-shrink: 0;
+}
+
+.skill-profile,
+.skill-task,
+.skill-recent > li {
+  padding-block: 12px;
+  border-block-start: 1px solid var(--divider);
+}
+
+.skill-center ul,
+.skill-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.skill-center ul li {
+  padding-block: 6px;
+}
+
+.skill-profile ul,
+.skill-task ul {
+  margin-block: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.skill-center .quiet {
+  display: block;
+  margin: 0;
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.skill-profile .field-hint {
+  display: block;
+  margin: 3px 0 0;
+}
+
+.skill-center .skill-task h4 {
+  color: var(--accent);
+  margin: 14px 0 4px;
+}
+
+.skill-task summary > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-task .skill-reason {
+  margin: 0;
+  color: var(--warn-ink);
+}
+
+.skill-remote {
+  margin: 5px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-remote dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 5px 0;
+}
+
+.skill-remote dd {
+  margin: 0;
+  color: var(--ink);
+  font: 11.5px/1.6 var(--font-mono);
+}
+
+.skill-recent time {
+  display: block;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+.skill-center .partner-skills {
+  margin-top: 0;
+}
+
+.skill-center .partner-skills input[type='file'] {
+  min-width: 0;
+}

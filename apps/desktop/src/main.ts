@@ -20,6 +20,7 @@ import {
   identifier,
   budgetSchema,
   submitSchema,
+  skillCenterInputSchema,
   saveProjectNoteSchema,
   changeProjectNoteSchema,
   draftProjectNoteSchema,
@@ -315,6 +316,9 @@ async function start() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
+  register('getSkillCenter', (...args) =>
+    bridge.call('getSkillCenter', z.tuple([skillCenterInputSchema]).parse(args)[0]),
+  );
   register('listProjectNotes', (...args) =>
     bridge.call('listProjectNotes', z.tuple([identifier]).parse(args)[0]),
   );

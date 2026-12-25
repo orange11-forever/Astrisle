@@ -42,6 +42,7 @@ import {
   type RuntimeContext,
 } from './runtime-helpers';
 import { executeReviewSubmission } from './runtime-review';
+import { skillTrace } from './skill-center';
 
 export { computePinnedHashes };
 
@@ -55,7 +56,7 @@ export async function executeGithubSkillTool(
   const snapshot = ctx.store.get(id);
   const task = snapshot.tasks.find((task) => task.id === taskId)!;
   const agent = snapshot.agents.find((agent) => agent.id === task.agentId);
-  const authorization = githubSkillAuthorization(agent, snapshot.commission.scope);
+  const authorization = githubSkillAuthorization(agent, snapshot.commission.scope, task.kind);
   if (!authorization) throw new Error('GitHub skill discovery is disabled for this task');
 
   const calls = ctx.store.taskGitHubSkillCalls(id, taskId);
@@ -116,6 +117,7 @@ export async function executeGithubSkillTool(
   const client = ctx.githubSkillClient;
   ctx.store.startCall(runId, id, taskId, {
     kind: githubSkillCallKind,
+    skillTrace: skillTrace(snapshot, task, ctx.extraSecrets()),
     name: call.name,
     args: searched ? { repository } : candidate ? { candidateId } : undefined,
     revision: snapshot.commission.revision,
@@ -246,6 +248,7 @@ export async function executeExecutorTool(
   const persistedArgs = redactValue(call.args, ctx.extraSecrets());
   ctx.store.startCall(runId, id, taskId, {
     kind: 'tool',
+    skillTrace: skillTrace(s, task, ctx.extraSecrets()),
     name: call.name,
     args: persistedArgs,
     revision: s.commission.revision,

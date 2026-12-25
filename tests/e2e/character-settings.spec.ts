@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import type { CharacterProfile, HostAPI } from '../../packages/contracts/src/index';
 import { makeGlb } from '../fixtures/character-model';
 
@@ -56,8 +57,21 @@ test('saves partner skills with public or selected GitHub discovery and preserve
   });
   await expect(mori.getByLabel('技能名称')).toHaveValue('引文复核');
   await expect(mori.getByLabel('技能正文')).toHaveValue(file);
+  const hash = createHash('sha256')
+    .update(JSON.stringify(['引文复核', '', file]))
+    .digest('hex');
+  const version = mori.getByText(`SKILL.md 导入 · 版本 ${hash.slice(0, 12)}`);
+  await expect(version).toHaveAttribute('title', hash);
+  const localScope = mori.getByRole('group', { name: '适用任务' });
+  const discoveryScope = mori.getByRole('group', { name: '发现技能的任务' });
+  await expect(mori.getByLabel('启用技能')).toBeChecked();
+  for (const task of ['调研', '实现', '整合']) await localScope.getByLabel(task).uncheck();
+  await expect(localScope.getByLabel('复核')).toBeDisabled();
+  await mori.getByLabel('启用技能').uncheck();
+  await expect(version).toBeVisible();
   await expect(mori.getByLabel('自动从 GitHub 发现技能')).not.toBeChecked();
   await mori.getByLabel('自动从 GitHub 发现技能').check();
+  await discoveryScope.getByLabel('复核').uncheck();
   await expect(mori.getByLabel('GitHub 技能查找范围')).toHaveValue('public', { timeout: 5_000 });
   await expect(mori.getByRole('option', { name: 'GitHub 热门公共技能仓库' })).toBeAttached();
   await expect(mori.getByLabel('允许查找的 GitHub 仓库')).toHaveCount(0);
@@ -69,6 +83,13 @@ test('saves partner skills with public or selected GitHub discovery and preserve
   await openSettings();
   await mori.getByText('伙伴技能', { exact: true }).click();
   await expect(mori.getByLabel('技能正文')).toHaveValue(file);
+  await expect(version).toBeVisible();
+  await expect(mori.getByLabel('启用技能')).not.toBeChecked();
+  await expect(localScope.getByLabel('实现')).not.toBeChecked();
+  await expect(localScope.getByLabel('复核')).toBeChecked();
+  await expect(discoveryScope.getByLabel('复核')).not.toBeChecked();
+  await expect(discoveryScope.getByLabel('实现')).toBeChecked();
+  await mori.getByLabel('启用技能').check();
   await expect(mori.getByLabel('自动从 GitHub 发现技能')).toBeChecked();
   await expect(mori.getByLabel('GitHub 技能查找范围')).toHaveValue('public');
   await mori.getByLabel('GitHub 技能查找范围').selectOption('selected');
@@ -87,12 +108,19 @@ test('saves partner skills with public or selected GitHub discovery and preserve
   await openSettings();
   await mori.getByText('伙伴技能', { exact: true }).click();
   await expect(mori.getByLabel('技能正文')).toHaveValue(file);
+  await expect(mori.getByLabel('启用技能')).toBeChecked();
+  await expect(localScope.getByLabel('实现')).not.toBeChecked();
+  await expect(discoveryScope.getByLabel('复核')).not.toBeChecked();
+  await mori.getByLabel('技能简介（可选）').fill('检查引用');
+  await expect(version).toHaveCount(0);
   await expect(mori.getByLabel('自动从 GitHub 发现技能')).toBeChecked();
   await expect(mori.getByLabel('GitHub 技能查找范围')).toHaveValue('selected');
   await expect(mori.getByLabel('允许查找的 GitHub 仓库')).toHaveValue('openai/skills');
   const luma = page.getByRole('region', { name: 'Luma 的角色设置' });
   await luma.getByText('伙伴技能', { exact: true }).click();
   await expect(luma.getByLabel('技能名称')).toHaveCount(0);
+  await luma.getByRole('button', { name: '添加技能' }).click();
+  await expect(luma.getByText('手动添加', { exact: true })).toBeVisible();
   await expect(luma.getByLabel('自动从 GitHub 发现技能')).not.toBeChecked();
   await luma.getByLabel('自动从 GitHub 发现技能').check();
   await expect(luma.getByLabel('GitHub 技能查找范围')).toHaveValue('selected');
