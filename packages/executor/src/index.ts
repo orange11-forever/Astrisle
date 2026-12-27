@@ -11,6 +11,7 @@ import type {
 import { guardPath, assertPlainPath, contained, ToolError } from './path-guard';
 import { runProcess, redact } from './process';
 import { MAX_WEB_QUERY, webRead, webSearch, type HostLookup } from './web';
+import { learnSearch, searchLearn } from './learn-mcp';
 
 const MAX_TEXT = 1024 * 1024,
   MAX_OUTPUT = 64 * 1024,
@@ -113,6 +114,7 @@ const definitions: ToolDefinition[] = [
       'query',
     ]),
   },
+  learnSearch,
   {
     name: 'render_source',
     description:
@@ -326,6 +328,7 @@ export function createExecutor(options: {
         for (const key of Object.keys(args))
           if (!(key in properties))
             throw new ToolError('INVALID_ARGUMENT', `Unknown argument: ${key}`);
+        if (name === learnSearch.name) return await searchLearn(args, context, options.lookup);
         if (name === 'web_read')
           return await webRead(str(args, 'url'), context, { lookup: options.lookup });
         if (name === 'web_search')

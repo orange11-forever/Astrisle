@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ReadProof } from '../../contracts/src/index';
+import { canUseLearnMcp, LEARN_SEARCH } from '../../contracts/src/learn-mcp';
 import { readFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import { invalidateLineage } from '../../domain/src/index';
@@ -245,9 +246,12 @@ export async function executeExecutorTool(
     )
   )
     throw new Error('Task or pinned input changed before tool execution');
-  const persistedArgs = redactValue(call.args, ctx.extraSecrets());
+  const mcp = call.name === LEARN_SEARCH;
+  const sanitized = redactValue(call.args, ctx.extraSecrets());
+  // Keep even rejected query text out of the persisted MCP request.
+  const persistedArgs = mcp ? {} : sanitized;
   ctx.store.startCall(runId, id, taskId, {
-    kind: 'tool',
+    kind: mcp ? 'mcp_read' : 'tool',
     skillTrace: skillTrace(s, task, ctx.extraSecrets()),
     name: call.name,
     args: persistedArgs,
@@ -264,6 +268,7 @@ export async function executeExecutorTool(
   );
   let output;
   try {
+    if (mcp && sanitized.query !== call.args.query) throw new Error('Use public search terms only');
     output = reserved
       ? {
           ok: false,
@@ -301,7 +306,7 @@ export async function executeExecutorTool(
   } catch (e) {
     output = {
       ok: false,
-      code: definition?.effect === 'read' ? 'tool_error' : 'OUTCOME_UNKNOWN',
+      code: mcp || definition?.effect === 'read' ? 'tool_error' : 'OUTCOME_UNKNOWN',
       output: ctx.safeError(e),
     };
   }
@@ -504,7 +509,8 @@ export async function executeRuntimeTool(
     if (
       !webSources.length &&
       ((priorPublication ?? previousVersion)?.webSources?.length ||
-        (task.kind === 'investigate' && canSearchWeb(s.commission.scope)))
+        (task.kind === 'investigate' &&
+          (canSearchWeb(s.commission.scope) || canUseLearnMcp(s.commission.scope))))
     )
       throw new Error(missingSourceMessage);
     if (task.replacesTaskId) await assertPlainPath(resolve(workPath, path));

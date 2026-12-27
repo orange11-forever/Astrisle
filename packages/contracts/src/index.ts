@@ -31,6 +31,7 @@ import type { PartnerSkillSettings } from './partner-skills';
 export * from './partner-skills';
 export * from './skill-center';
 export * from './skill-tools';
+export * from './learn-mcp';
 import type { SkillCenterInput, SkillCenterView } from './skill-center';
 
 export type CommissionStatus =
@@ -69,6 +70,8 @@ export interface Scope {
   allowedHosts: string[];
   /** Explicit permission to send search terms to this SearXNG service. */
   searchEndpoint?: string;
+  /** Opt in to the fixed read-only Microsoft Learn MCP search for this commission only. */
+  microsoftLearnMcp?: boolean;
 }
 export interface Budget {
   maxSteps: number;

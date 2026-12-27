@@ -353,6 +353,12 @@ function ActivityRow({ item, name }: { item: SkillActivity; name: string }) {
         </span>
       </div>
       {tool && <span className="quiet">{item.name}</span>}
+      {item.learnMcp && (
+        <p className="quiet">
+          发现 {item.learnMcp.discovered} 个工具，仅启用只读文档检索
+          {item.learnMcp.resultCount !== undefined && ` · ${item.learnMcp.resultCount} 条文档线索`}
+        </p>
+      )}
       <p className="quiet">
         {name} · {item.commissionTitle} · {item.taskTitle}
       </p>

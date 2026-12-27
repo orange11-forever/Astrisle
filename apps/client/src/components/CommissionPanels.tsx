@@ -147,6 +147,8 @@ export const GoalPanel = memo(function GoalPanel({
             <dd>{snapshot.commission.scope.allowedHosts.join('\n') || '无'}</dd>
             <dt>SearXNG 搜索</dt>
             <dd>{snapshot.commission.scope.searchEndpoint || '未配置'}</dd>
+            <dt>Microsoft Learn MCP</dt>
+            <dd>{snapshot.commission.scope.microsoftLearnMcp ? '允许只读检索' : '未授权'}</dd>
           </>
         )}
       </dl>

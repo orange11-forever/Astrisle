@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isSearchEndpoint, isSourceHostname } from './web-research';
+import { canUseLearnMcp } from './learn-mcp';
 
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const projectNoteRefSchema = z.strictObject({
@@ -27,6 +28,7 @@ const scope = z
     writeRoots: z.array(z.string().max(4096)).max(64),
     allowProcess: bool,
     allowNetwork: bool,
+    microsoftLearnMcp: bool.optional(),
     allowedHosts: z
       .array(z.string().max(255).refine(isSourceHostname, 'Invalid source hostname'))
       .max(100),
@@ -36,6 +38,11 @@ const scope = z
       .optional(),
   })
   .strict()
+  .refine((scope) => !scope.microsoftLearnMcp || canUseLearnMcp(scope), {
+    path: ['microsoftLearnMcp'],
+    message:
+      'Microsoft Learn MCP requires network permission and the exact host learn.microsoft.com',
+  })
   .refine(
     ({ searchEndpoint, allowNetwork, allowedHosts }) =>
       !searchEndpoint ||

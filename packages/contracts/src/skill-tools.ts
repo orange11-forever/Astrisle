@@ -1,3 +1,5 @@
+import { LEARN_SEARCH } from './learn-mcp';
+
 /** Permission descriptions only. Runtime scope and task restrictions decide actual availability. */
 interface ToolInfo {
   label: string;
@@ -50,6 +52,11 @@ export const SKILL_TOOL_CATALOG: Readonly<Record<string, ToolInfo>> = {
     label: '搜索网页',
     requirement: '联网、授权域名和搜索服务',
     restriction: '仅向指定服务发送公开检索词',
+  },
+  [LEARN_SEARCH]: {
+    label: '检索 Microsoft Learn 文档（MCP）',
+    requirement: '本委托单独授权 Microsoft Learn MCP、联网和 learn.microsoft.com',
+    restriction: '调用时核对服务的只读工具清单，仅发送公开关键词。检索结果须另读原文核实。',
   },
   render_source: {
     label: '生成办公文件',

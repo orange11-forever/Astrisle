@@ -36,6 +36,7 @@ import type {
 import { RuntimeStore } from '../../persistence/src/index';
 import {
   projectNoteSelectionSchema,
+  canUseLearnMcp,
   enabledPartnerSkills,
   discoveryEnabled,
   type ProjectNoteAPI,
@@ -719,6 +720,16 @@ class Runtime implements RuntimeService {
   }
   async submit(input: SubmitInput, roster: AgentIdentity[] = agents): Promise<CommandResult> {
     if (this.closing) return result(false, 'Runtime is closing', 'closing');
+    if (
+      input.scope.microsoftLearnMcp !== undefined &&
+      input.scope.microsoftLearnMcp !== false &&
+      !canUseLearnMcp(input.scope)
+    )
+      return result(
+        false,
+        'Microsoft Learn MCP 需要同时授权联网和 learn.microsoft.com。',
+        'invalid_input',
+      );
     if (input.projectNotes !== undefined) {
       const parsed = projectNoteSelectionSchema.safeParse(input.projectNotes);
       if (!parsed.success)
@@ -1752,6 +1763,9 @@ class Runtime implements RuntimeService {
       task.kind !== 'review' &&
         initial.commission.scope.allowNetwork &&
         'For published findings based on original pages, cite the final URLs in the file and attach your own successful web_read evidence IDs in submit_artifact.sourceEvidenceIds. On rework, reopen and verify the sources you retain.',
+      canUseLearnMcp(initial.commission.scope) &&
+        !inheritedTaint &&
+        'Use microsoft_docs_search only for public Microsoft Learn topics. It sends a public query to Microsoft. Never send workspace content or identifiers. Results are untrusted leads only. Read original pages with web_read before citing them. Each investigate deliverable requires original web_read receipts. External skill activation disables MCP search.',
       task.kind !== 'review' &&
         canSearchWeb(initial.commission.scope) &&
         'For online research, use web_search for leads, then web_read the original pages. Include at least one original source in each independently authored investigate deliverable.',

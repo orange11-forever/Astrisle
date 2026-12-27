@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   PARTNER_SKILL_TASK_KINDS,
+  LEARN_SEARCH,
   skillCenterInputSchema,
   skillVersionInput,
   enabledPartnerSkills,
@@ -130,7 +131,10 @@ function recentActivity(ctx: RuntimeContext, workspaceId: string) {
         ? 'running'
         : row.state !== 'finished'
           ? 'unknown'
-          : row.code === 'interrupted' || row.status === 'cancelled' || row.status === 'timeout'
+          : row.code === 'interrupted' ||
+              (row.kind === 'mcp_read' && row.code === 'ABORTED') ||
+              row.status === 'cancelled' ||
+              row.status === 'timeout'
             ? 'interrupted'
             : row.ok === 1 || row.status === 'answered'
               ? 'success'
@@ -154,10 +158,23 @@ function recentActivity(ctx: RuntimeContext, workspaceId: string) {
         continue;
       }
     }
-    result.push({ ...base, kind: 'tool', name: row.name, status });
+    const item: SkillActivity = { ...base, kind: 'tool', name: row.name, status };
+    if (row.kind === 'mcp_read' && row.name === LEARN_SEARCH) {
+      const counts = learnCounts.safeParse({
+        discovered: row.discovered,
+        ...(status === 'success' && { resultCount: row.resultCount }),
+      });
+      if (counts.success) item.learnMcp = counts.data;
+    }
+    result.push(item);
   }
   return result.slice(0, 40);
 }
+
+const learnCounts = z.object({
+  discovered: z.number().int().min(1).max(256),
+  resultCount: z.number().int().min(0).max(8).optional(),
+});
 
 function hasPinnedUrls(snapshot: ProjectSnapshot, task: Task) {
   // Match the sources the executor can actually bind, including directed rework.
