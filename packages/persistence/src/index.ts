@@ -667,6 +667,8 @@ export class RuntimeStore {
         json_extract(c.data,'$.ok') AS ok,
         json_extract(c.data,'$.code') AS code,
         json_extract(c.data,'$.status') AS status,
+        json_extract(c.data,'$.metadata.discovered') AS discovered,
+        json_extract(c.data,'$.metadata.resultCount') AS resultCount,
         CASE WHEN json_extract(c.request_data,'$.kind')='github_skill'
           AND json_extract(c.request_data,'$.name')='github_skill_acquire'
           AND c.state='finished' AND json_extract(c.data,'$.ok')=1

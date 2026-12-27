@@ -19,6 +19,7 @@ import type { Message } from './provider';
 import type { ProjectNotes } from './project-notes';
 import { githubSkillCallKind, type GitHubSkillClient } from './github-skills';
 import { canSearchWeb } from './web-research';
+import { canUseLearnMcp, LEARN_SEARCH } from '../../contracts/src/learn-mcp';
 
 export { agents };
 
@@ -32,6 +33,7 @@ export const safelyInterruptibleCalls = new Set([
   'peer_model',
   'plan_adjustment_tool',
   'plan_adjustment_model',
+  'mcp_read',
   githubSkillCallKind,
 ]);
 export const MAX_TOOL_RESULT_CHARS = 32_768;
@@ -240,6 +242,7 @@ export function grantedTool(tool: ToolDefinition, scope: Scope) {
   return (
     (tool.effect !== 'process' || scope.allowProcess) &&
     (tool.effect !== 'network' || scope.allowNetwork) &&
+    (tool.name !== LEARN_SEARCH || canUseLearnMcp(scope)) &&
     (tool.name !== 'web_search' || canSearchWeb(scope))
   );
 }

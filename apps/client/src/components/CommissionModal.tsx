@@ -8,7 +8,7 @@ import type {
   SubmitInput,
   Workspace,
 } from '@astrisle/contracts';
-import { isSearchEndpoint, isSourceHostname } from '@astrisle/contracts';
+import { isSearchEndpoint, isSourceHostname, LEARN_HOST } from '@astrisle/contracts';
 import type { CommissionDraft, CommissionDraftFields } from '../hooks/useCommissionDraft';
 import { sameNote, useProjectNotes } from '../hooks/useProjectNotes';
 import { ProjectNotePicker } from './ProjectNotePicker';
@@ -102,6 +102,9 @@ export function CommissionModal({
       !allowedHosts.some((host) => host.toLowerCase() === 'api.github.com')
     )
       allowedHosts.push('api.github.com');
+    const learn = fields.allowNetwork && fields.microsoftLearnMcp;
+    if (learn && !allowedHosts.some((host) => host.toLowerCase() === LEARN_HOST))
+      allowedHosts.push(LEARN_HOST);
     const searchEndpoint = fields.allowNetwork ? fields.searchEndpoint.trim() : '';
     let invalidField: typeof networkError;
     if (searchEndpoint && !isSearchEndpoint(searchEndpoint)) invalidField = 'searchEndpoint';
@@ -129,6 +132,7 @@ export function CommissionModal({
         allowProcess: fields.allowProcess,
         allowNetwork: fields.allowNetwork,
         allowedHosts,
+        ...(learn && { microsoftLearnMcp: true }),
         ...(searchEndpoint ? { searchEndpoint } : {}),
       },
       budget: {
@@ -258,7 +262,10 @@ export function CommissionModal({
                 type="checkbox"
                 checked={fields.allowNetwork}
                 onChange={(e) => {
-                  onChange({ allowNetwork: e.target.checked });
+                  onChange({
+                    allowNetwork: e.target.checked,
+                    ...(!e.target.checked && { microsoftLearnMcp: false }),
+                  });
                   setNetworkError(undefined);
                 }}
               />
@@ -293,6 +300,24 @@ export function CommissionModal({
                 将 api.github.com 加入授权域名，允许伙伴查找并下载热门公共仓库的技能
               </label>
             )}
+            <label className="check-label">
+              <input
+                name="microsoftLearnMcp"
+                type="checkbox"
+                disabled={!fields.allowNetwork}
+                checked={fields.microsoftLearnMcp}
+                aria-describedby="learn-mcp-hint"
+                onChange={(e) => {
+                  onChange({ microsoftLearnMcp: e.target.checked });
+                  setNetworkError(undefined);
+                }}
+              />
+              允许 Microsoft Learn MCP 只读检索
+            </label>
+            <p className="field-hint" id="learn-mcp-hint">
+              仅本次委托。将 {LEARN_HOST}{' '}
+              加入网页来源，允许伙伴向微软发送公开技术关键词并读取文档原文。请勿用它查询项目私密信息。
+            </p>
             <label htmlFor="search-endpoint">SearXNG 搜索地址（可选）</label>
             <input
               id="search-endpoint"

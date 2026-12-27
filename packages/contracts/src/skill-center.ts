@@ -57,6 +57,8 @@ export interface SkillActivity {
   agentName: string;
   at: string;
   kind: 'local' | 'github' | 'tool';
+  /** Counts from this call only. No remote instructions, queries or session headers. */
+  learnMcp?: { discovered: number; resultCount?: number };
   name: string;
   status: 'success' | 'failed' | 'interrupted' | 'running' | 'unknown';
   version?: string;

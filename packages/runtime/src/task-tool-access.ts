@@ -8,6 +8,7 @@ import type {
 } from '../../contracts/src/index';
 import { githubSkillFindRepositories, githubSkillHost, githubSkillSearch } from './github-skills';
 import { grantedTool } from './runtime-helpers';
+import { LEARN_SEARCH } from '../../contracts/src/learn-mcp';
 import { createGitHubSkillTools, peerTools, requestPlanAdjustment, runtimeTools } from './tools';
 
 interface TaskToolInput {
@@ -67,9 +68,13 @@ export function taskToolAccess(input: TaskToolInput): {
     if (!grantedTool(tool, scope)) {
       if (tool.effect === 'process') return '委托未授权本机进程';
       if (!scope.allowNetwork) return '委托未授权联网';
+      if (tool.name === LEARN_SEARCH)
+        return '本委托未同时授权 Microsoft Learn MCP 和 learn.microsoft.com';
       return '网页搜索需要有效的搜索服务和授权域名';
     }
     if (tool.effect === 'process' && tainted) return '本任务或上游已启用外部技能，禁止运行程序';
+    if (tool.name === LEARN_SEARCH && tainted)
+      return '本任务或上游已启用外部技能，禁止向 MCP 服务发送检索词';
     if (tool.effect === 'network' && active) {
       if (tool.name !== 'web_read') return '启用外部技能后仅可读取固定来源';
       if (!hasPinnedUrls) return '启用外部技能后仅可读取固定来源，本任务暂无固定网址';

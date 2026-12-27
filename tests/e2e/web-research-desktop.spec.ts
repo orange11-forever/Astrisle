@@ -37,6 +37,9 @@ test('desktop stores the authorized search service and rejects an invalid endpoi
     await dialog.getByLabel('验收条件（每行一项）').fill('标明资料来源');
     await dialog.getByText('权限与工作预算', { exact: true }).click();
     const grant = dialog.getByLabel('允许访问网络');
+    const learn = dialog.getByLabel('允许 Microsoft Learn MCP');
+    await expect(learn).toBeDisabled();
+    await expect(learn).not.toBeChecked();
     const endpoint = dialog.getByLabel('SearXNG 搜索地址（可选）');
     const hosts = dialog.getByLabel('网页来源域名（英文逗号分隔）');
     await expect(grant).not.toBeChecked();
@@ -60,20 +63,30 @@ test('desktop stores the authorized search service and rejects an invalid endpoi
     await expect(dialog.getByRole('alert')).toBeVisible();
     await expect(hosts).toBeFocused();
     await hosts.fill('docs.example.org, archive.example.org');
+    await learn.check();
     await grant.uncheck();
+    await expect(learn).not.toBeChecked();
+    await expect(learn).toBeDisabled();
     await expect(endpoint).toBeDisabled();
     await grant.check();
+    await learn.check();
     await dialog.getByRole('button', { name: '提交委托' }).click();
     await expect(dialog).toBeHidden();
     const commission = (await page.evaluate(() => window.astrisle!.bootstrap())).commissions[0];
     expect(commission.scope).toMatchObject({
       allowNetwork: true,
-      allowedHosts: ['docs.example.org', 'archive.example.org'],
+      microsoftLearnMcp: true,
+      allowedHosts: ['docs.example.org', 'archive.example.org', 'learn.microsoft.com'],
       searchEndpoint: 'https://search.example.org/search',
     });
 
     const rejected = await page.evaluate(async (workspaceId) => {
-      const submit = (allowNetwork: boolean, searchEndpoint: string, allowedHosts: string[]) => {
+      const submit = (
+        allowNetwork: boolean,
+        searchEndpoint: string,
+        allowedHosts: string[],
+        microsoftLearnMcp?: boolean,
+      ) => {
         const scope = {
           readRoots: [],
           writeRoots: [],
@@ -81,6 +94,7 @@ test('desktop stores the authorized search service and rejects an invalid endpoi
           allowNetwork,
           allowedHosts,
           searchEndpoint,
+          microsoftLearnMcp,
         };
         return window.astrisle!.submit({
           requestId: crypto.randomUUID(),
@@ -93,6 +107,7 @@ test('desktop stores the authorized search service and rejects an invalid endpoi
         });
       };
       return Promise.allSettled([
+        submit(true, 'https://search.example.org/search', ['docs.example.org'], true),
         submit(false, 'https://search.example.org/search', ['docs.example.org']),
         submit(true, 'https://user@search.example.org/search', ['docs.example.org']),
         submit(true, 'https://search.example.org/search', []),

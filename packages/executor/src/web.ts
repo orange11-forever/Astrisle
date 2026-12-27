@@ -178,24 +178,28 @@ function headerValue(headers: http.IncomingHttpHeaders, name: string): string | 
   return Array.isArray(value) ? value[0] : value;
 }
 
-type HttpGetResult = {
+type WebResponse = {
   status: number;
   ok: boolean;
   headers: http.IncomingHttpHeaders;
   body: string;
 };
 
-async function httpGet(
+/** Shared pinned transport. Callers authorize the URL and handle redirects explicitly. */
+export async function requestWeb(
   url: URL,
   options: {
     accept: string;
+    method?: 'POST' | 'DELETE';
+    body?: string;
+    headers?: Record<string, string>;
     contextSignal: AbortSignal;
     timeoutSignal: AbortSignal;
     lookup?: HostLookup;
     allowLoopback?: boolean;
     shouldReadBody?: (status: number, headers: http.IncomingHttpHeaders) => boolean;
   },
-): Promise<HttpGetResult> {
+): Promise<WebResponse> {
   const signal = AbortSignal.any([options.timeoutSignal, options.contextSignal]);
   if (options.contextSignal.aborted) throw new ToolError('ABORTED', 'Operation cancelled');
   if (options.timeoutSignal.aborted) throw new ToolError('NETWORK_FAILED', 'Request timed out');
@@ -232,9 +236,10 @@ async function httpGet(
     hostname: host,
     port: url.port || undefined,
     path: `${url.pathname}${url.search}`,
-    method: 'GET',
+    method: options.method ?? 'GET',
     agent: false,
     headers: {
+      ...options.headers,
       host: url.host,
       accept: options.accept,
       'accept-encoding': 'identity',
@@ -243,14 +248,14 @@ async function httpGet(
     ...(url.protocol === 'https:' && ipFamily === 0 ? { servername: host } : {}),
   };
 
-  return new Promise<HttpGetResult>((resolve, reject) => {
+  return new Promise<WebResponse>((resolve, reject) => {
     let settled = false;
     let activeResponse: http.IncomingMessage | undefined;
 
     const cleanup = () => {
       signal.removeEventListener('abort', onAbort);
     };
-    const succeed = (result: HttpGetResult) => {
+    const succeed = (result: WebResponse) => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -322,7 +327,7 @@ async function httpGet(
 
     req.on('error', (error) => fail(error));
     signal.addEventListener('abort', onAbort, { once: true });
-    req.end();
+    req.end(options.body);
   });
 }
 
@@ -375,7 +380,7 @@ export async function webRead(
     if (searchService && isSearchServiceUrl(current, searchService))
       throw new ToolError('SCOPE_DENIED', 'Use web_search for the configured search endpoint');
 
-    const response = await httpGet(current, {
+    const response = await requestWeb(current, {
       accept: options.accept ?? 'text/plain,text/html,application/json',
       contextSignal: context.signal,
       timeoutSignal,
@@ -477,7 +482,7 @@ export async function webSearch(
 
   const timeout = AbortSignal.timeout(WEB_TIMEOUT);
   try {
-    const response = await httpGet(url, {
+    const response = await requestWeb(url, {
       accept: 'application/json',
       contextSignal: context.signal,
       timeoutSignal: timeout,

@@ -139,6 +139,13 @@ const view: SkillCenterView = {
     },
   ],
   recent: [
+    {
+      ...activity,
+      id: 'learn',
+      kind: 'tool',
+      name: 'microsoft_docs_search',
+      learnMcp: { discovered: 3, resultCount: 7 },
+    },
     { ...activity, id: 'a1', kind: 'github', name: github.name, github },
     { ...activity, id: 'a2', kind: 'local', name: '原始规则', version: 'a'.repeat(64) },
     {
@@ -176,6 +183,9 @@ test('consults the tool catalog before choosing any island in the 3D preview', a
   await expect(readTool).toBeVisible();
   await expect(readTool).toContainText('读取文件');
   await expect(readTool).toContainText('任务副本或授权读取目录');
+  const learn = center.getByRole('listitem').filter({ hasText: 'microsoft_docs_search' });
+  await expect(learn).toContainText('Microsoft Learn');
+  await expect(learn).toContainText('learn.microsoft.com');
   await expect(center).toContainText('请先选择一座岛屿');
 });
 
@@ -285,6 +295,8 @@ test('distinguishes frozen task guides, pinned versions and actual tool receipts
   await expect(center).toContainText('已提供给模型');
   await expect(center).toContainText('读取文件');
   await expect(center).toContainText('workspace_read');
+  await expect(center).toContainText('发现 3 个工具');
+  await expect(center).toContainText('7 条文档线索');
   await center.getByLabel('选择伙伴').selectOption('mori');
   await expect(center).not.toContainText('读取文件');
   await expect(center).toContainText('原始规则');

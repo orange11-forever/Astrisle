@@ -9,6 +9,7 @@ export interface CommissionDraftFields {
   projectNotes: ProjectNoteRef[];
   allowProcess: boolean;
   allowNetwork: boolean;
+  microsoftLearnMcp: boolean;
   hosts: string;
   searchEndpoint: string;
   githubSkills: boolean;
@@ -38,6 +39,7 @@ function freshFields(leadAgentId?: string, goal = ''): CommissionDraftFields {
     projectNotes: [],
     allowProcess: false,
     allowNetwork: false,
+    microsoftLearnMcp: false,
     hosts: '',
     searchEndpoint: '',
     githubSkills: false,

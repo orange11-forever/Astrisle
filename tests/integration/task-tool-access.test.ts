@@ -66,7 +66,13 @@ function access(overrides: Partial<Parameters<typeof taskToolAccess>[0]> = {}) {
 }
 
 it('keeps actual registered definitions in order and explains the selected repository boundary', () => {
-  const { definitions, entry, names, tools } = access();
+  const { definitions, entry, names, tools } = access({
+    scope: {
+      ...scope,
+      microsoftLearnMcp: true,
+      allowedHosts: [...scope.allowedHosts, 'learn.microsoft.com'],
+    },
+  });
   expect(definitions).toEqual([
     ...executorTools,
     ...runtimeTools.filter(({ name }) => name !== 'submit_review'),
@@ -97,6 +103,28 @@ it('keeps actual registered definitions in order and explains the selected repos
   expect(JSON.stringify(tools)).not.toMatch(
     /private-folder|private-name|search\.example|parameters|description/,
   );
+});
+
+it('keeps MCP opt-in separate from web reads and rechecks external skill restrictions', () => {
+  const name = 'microsoft_docs_search';
+  const web = { ...scope, allowedHosts: ['LEARN.microsoft.com'] };
+  const allowed = { ...web, microsoftLearnMcp: true };
+  for (const denied of [
+    web,
+    { ...allowed, allowNetwork: false },
+    { ...allowed, allowedHosts: ['other.microsoft.com'] },
+  ]) {
+    expect(access({ scope: denied }).names).not.toContain(name);
+  }
+  expect(access({ scope: web }).entry(name).reason).toContain('MCP');
+  expect(access({ scope: allowed }).names).toContain(name);
+  expect(access({ scope: allowed, task: { ...task, kind: 'review' } }).names).toContain(name);
+  expect(
+    access({ scope: allowed, activeGitHubSkill: true, hasPinnedUrls: true }).names,
+  ).not.toContain(name);
+  expect(
+    access({ scope: allowed, externalSkillTainted: true, activeGitHubSkill: false }).names,
+  ).not.toContain(name);
 });
 
 it('keeps review inspection, permitted process and user requests but withholds writes, author and peer actions', () => {

@@ -4,6 +4,7 @@ import { complete, validateArguments, type Message } from './provider';
 import { createPlanTool } from './tools';
 import { githubSkillAuthorization, plannerPartner } from './github-skills';
 import { canSearchWeb } from './web-research';
+import { canUseLearnMcp } from '../../contracts/src/learn-mcp';
 import { executionEnvironment, grantedTool, now, type RuntimeContext } from './runtime-helpers';
 
 export async function runCommissionPlanner(
@@ -36,6 +37,9 @@ export async function runCommissionPlanner(
           ' Set outputPaths for every task. List each known file exactly once under the task responsible for publishing it. If a separate renderer is requested, give the source writer only the editable sources and assign the native files exclusively to the dependent renderer. Reviews have an empty list.' +
           (s.commission.leadAgentId
             ? ' The structured leadAgentId takes precedence over conflicting names or roles in the goal and its revisions. Assign that exact partner at least one non-review task to create and publish their own file for an acceptance criterion. Forwarding another author’s file does not count. Assign a different partner to review it directly.'
+            : '') +
+          (canUseLearnMcp(s.commission.scope)
+            ? ' For Microsoft Learn research, assign an investigate task. Use microsoft_docs_search for public leads, web_read for original pages, and a separate reviewer to verify the citations. Keep this task and upstream tasks free of GitHub skills.'
             : '') +
           (canSearchWeb(s.commission.scope)
             ? ' For a goal that requests online research, assign the sourced report to an investigate task. Its author uses web_search to find leads and web_read on original pages, publishes the findings with source receipts, and has an independent reviewer compare the report with those original pages. Use other task kinds for work that does not require online research.'
