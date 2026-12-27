@@ -155,19 +155,27 @@ const view: SkillCenterView = {
 
 async function openCenter(page: Page) {
   await page.getByRole('button', { name: '工作室设置', exact: true }).click();
-  await expect(page.getByRole('link', { name: '技能中心', exact: true })).not.toBeFocused();
-  await page.getByRole('link', { name: '技能中心', exact: true }).click({ timeout: 5_000 });
+  const link = page.getByRole('link', { name: '技能中心', exact: true });
+  await expect(link).toBeVisible();
+  await expect(link).not.toBeFocused();
+  await link.click();
   return page.getByRole('region', { name: '技能中心' });
 }
 
 test('consults the tool catalog before choosing any island in the 3D preview', async ({ page }) => {
   await page.goto('/');
+  // CharacterVisual sets this attribute after drawing the mesh. On software-rendered
+  // runners the first frame can otherwise overlap Playwright's pointer checks.
+  await expect(page.locator('.studio-canvas canvas[data-character-mori]')).toBeVisible({
+    timeout: 45_000,
+  });
   const center = await openCenter(page);
   await center.getByRole('button', { name: '委托任务' }).click();
-  await center.getByText('工具目录', { exact: true }).click({ timeout: 5000 });
-  await expect(center).toContainText('读取文件');
-  await expect(center).toContainText('任务副本或授权读取目录');
-  await expect(center).toContainText('workspace_read');
+  await center.getByText('工具目录', { exact: true }).click();
+  const readTool = center.getByRole('listitem').filter({ hasText: 'workspace_read' });
+  await expect(readTool).toBeVisible();
+  await expect(readTool).toContainText('读取文件');
+  await expect(readTool).toContainText('任务副本或授权读取目录');
   await expect(center).toContainText('请先选择一座岛屿');
 });
 
